@@ -52,6 +52,7 @@ AAD = b"ua-doc-secure-document-request-v1"
 UNDERTAKING_VERSION = "ua-doc-undertaking-v1"
 DEMO_USERS = [
     {"role": "student", "identifier": "2024-01842", "password": "StudentDemo!2026", "name": "Maya Santos", "pin": None, "token": None},
+    {"role": "student", "identifier": "2024-01843", "password": "StudentDemo!2026", "name": "Jordan Cruz", "pin": None, "token": None},
     {"role": "cashier", "identifier": "EMP-00421", "password": "CashierDemo!2026", "name": "Jordan Reyes", "pin": "4821", "token": None},
     {"role": "registrar", "identifier": "REG-00158", "password": "RegistrarDemo!2026", "name": "Alex Morgan", "pin": None, "token": "REG-UA-7319"},
 ]
@@ -69,6 +70,12 @@ SAMPLE_STUDENT = {
     "enrollment_status": "Enrolled",
     "balance_cents": 1845000,
     "units": 21,
+}
+SECOND_SAMPLE_STUDENT = {
+    "student_id": "2024-01843", "name": "Jordan Cruz",
+    "program": "BS Information Technology · Year 2",
+    "email": "jordan.cruz@ua.example", "enrollment_status": "Enrolled",
+    "balance_cents": 0, "units": 18,
 }
 
 app = FastAPI(title="DOC-SECURE Document Request API", version="2.0.0")
@@ -159,6 +166,10 @@ def init_database() -> None:
               id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL,
               attempted_at INTEGER NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_requests_student_created
+              ON document_requests(student_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_requests_status_created
+              ON document_requests(status, created_at DESC);
             """
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(students)")}
@@ -187,6 +198,10 @@ def init_database() -> None:
         connection.execute(
             "INSERT OR IGNORE INTO students (student_id, name, program, email, enrollment_status, balance_cents, units, holds_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (*SAMPLE_STUDENT.values(), json.dumps(["Library clearance pending"])),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO students (student_id, name, program, email, enrollment_status, balance_cents, units, holds_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (*SECOND_SAMPLE_STUDENT.values(), json.dumps([])),
         )
 
 
@@ -516,7 +531,6 @@ def issue_request_qr(request_id: str, user: dict[str, str] = Depends(require_rol
         if row["qr_used_at"]:
             raise HTTPException(status_code=409, detail="This request QR was already used at the counter.")
         issued_at = int(time.time())
-        expiry = issued_at + 300
         nonce = secrets.token_urlsafe(24)
         backup_code = secrets.token_hex(8).upper()
         backup_code_hash = hashlib.sha256(backup_code.encode("ascii")).hexdigest()
@@ -527,13 +541,13 @@ def issue_request_qr(request_id: str, user: dict[str, str] = Depends(require_rol
             "documentIds": json.loads(row["document_ids_json"]), "orNumber": row["or_number"],
             "documentQuantities": quantities,
             "undertakingSigned": bool(row["undertaking_signed"]),
-            "timestamp": issued_at, "expiresAt": expiry, "nonce": nonce,
+            "timestamp": issued_at, "nonce": nonce,
         }
         envelope = encrypt_json(payload, AES_KEY, AAD)
-        connection.execute("UPDATE document_requests SET qr_nonce_hash=?, qr_expires_at=?, qr_used_at=NULL, backup_code_hash=?, backup_code_expires_at=?, backup_code_used_at=NULL, updated_at=? WHERE id=?", (hashlib.sha256(nonce.encode()).hexdigest(), expiry, backup_code_hash, expiry, now_iso(), row["id"]))
-        audit(connection, user["identifier"], user["role"], "QR_ISSUED", "document_request", row["id"], {"expiresAt": expiry})
+        connection.execute("UPDATE document_requests SET qr_nonce_hash=?, qr_expires_at=NULL, qr_used_at=NULL, backup_code_hash=?, backup_code_expires_at=NULL, backup_code_used_at=NULL, updated_at=? WHERE id=?", (hashlib.sha256(nonce.encode()).hexdigest(), backup_code_hash, now_iso(), row["id"]))
+        audit(connection, user["identifier"], user["role"], "QR_ISSUED", "document_request", row["id"], {"expiresAt": None})
     display_code = "-".join(backup_code[index:index + 4] for index in range(0, len(backup_code), 4))
-    return {"payload": envelope, "backupCode": display_code, "expiresIn": 300, "filename": "DOC-SECURE_Request_QR.png"}
+    return {"payload": envelope, "backupCode": display_code, "filename": "DOC-SECURE_Request_QR.png"}
 
 
 @app.get("/api/cashier/payment-queue")
@@ -596,7 +610,7 @@ def verify_request_qr(body: EnvelopeRequest, user: dict[str, str] = Depends(requ
     except (KeyError, ValueError, TypeError, InvalidTag) as exc:
         raise HTTPException(status_code=400, detail="QR authentication failed: the payload is invalid or was changed.") from exc
     timestamp = int(time.time())
-    if int(payload.get("expiresAt", 0)) < timestamp:
+    if payload.get("expiresAt") is not None and int(payload["expiresAt"]) < timestamp:
         raise HTTPException(status_code=410, detail="This QR has expired. Ask the student to generate a fresh one.")
     request_id = str(payload.get("requestId", ""))
     nonce_hash = hashlib.sha256(str(payload.get("nonce", "")).encode()).hexdigest()
@@ -608,7 +622,8 @@ def verify_request_qr(body: EnvelopeRequest, user: dict[str, str] = Depends(requ
             raise HTTPException(status_code=409, detail="This request is not approved or was already claimed.")
         if row["qr_used_at"]:
             raise HTTPException(status_code=409, detail="This single-use QR was already scanned.")
-        if row["qr_nonce_hash"] != nonce_hash or row["qr_expires_at"] != payload.get("expiresAt") or row["qr_expires_at"] < timestamp:
+        expiry = payload.get("expiresAt")
+        if row["qr_nonce_hash"] != nonce_hash or (expiry is not None and (row["qr_expires_at"] != expiry or expiry < timestamp)):
             raise HTTPException(status_code=409, detail="This QR was superseded or is no longer valid.")
         saved_quantities = json.loads(row["document_quantities_json"] or "{}")
         quantities = {document_id: int(saved_quantities.get(document_id, 1)) for document_id in json.loads(row["document_ids_json"])}
@@ -649,7 +664,7 @@ def verify_backup_code(body: BackupCodeRequest, user: dict[str, str] = Depends(r
                 code_hash = hashlib.sha256(normalized.encode("ascii", errors="ignore")).hexdigest()
                 row = connection.execute("SELECT * FROM document_requests WHERE backup_code_hash=?", (code_hash,)).fetchone()
                 if (not row or row["status"] != "APPROVED" or row["qr_used_at"] or row["backup_code_used_at"]
-                        or not row["backup_code_expires_at"] or row["backup_code_expires_at"] < timestamp):
+                        or (row["backup_code_expires_at"] is not None and row["backup_code_expires_at"] < timestamp)):
                     connection.execute("INSERT INTO counter_code_attempts (actor_id, attempted_at) VALUES (?, ?)", (user["identifier"], timestamp))
                     error_status = 400
                 else:
