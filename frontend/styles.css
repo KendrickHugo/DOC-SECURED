@@ -112,3 +112,30 @@ body{background:#fff;color:var(--ink)}
 .paper-count{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:9px 2px;border-top:1px solid var(--line);font-size:9px;color:#64738a}.paper-count strong{font-weight:700;color:var(--ua-blue)}
 .payment-qr{margin:0;display:grid;justify-items:center;gap:8px}.payment-qr img{display:block;width:min(100%,320px);height:auto;border:1px solid var(--line);background:#fff}.payment-qr figcaption{font-size:8px;line-height:1.5;color:#718097;text-align:center}
 .login-card-wrap,.login-card{position:relative;z-index:2}.login-card form,.login-card .form-field,.login-card input{pointer-events:auto}.login-card input{user-select:text;-webkit-user-select:text;cursor:text;color:var(--ink)}
+
+/* Larger, higher contrast text for easier reading. */
+body{font-size:16px;-webkit-font-smoothing:auto}
+.brand{font-size:14px}.brand small{font-size:10px;letter-spacing:1px}
+.header-right,.hero-description,.section-heading p,.portal-card p,.trust-strip div:nth-child(2) span{font-size:14px}
+.eyebrow,.hero-footnote,.art-note strong,.art-note small,.role-tag,.card-link,.trust-strip strong,.trust-badge,.site-footer{font-size:12px}
+.button{min-height:48px;font-size:14px}.portal-card h3{font-size:20px}
+.side-label,.user-mini,.user-mini small,.topbar-right,.breadcrumbs,.date-chip,.welcome-row p{font-size:13px}
+.side-nav a{font-size:15px;padding:13px 10px}.help-box strong{font-size:14px}.help-box p,.help-box a{font-size:13px;line-height:1.6}
+.welcome-row .eyebrow{font-size:12px}.welcome-row h1{font-size:30px}.stat-head,.stat-foot{font-size:12px}.stat-value{font-size:25px}
+.panel-heading h2{font-size:17px}.panel-heading a,.panel-heading button{font-size:13px}.profile-row strong{font-size:15px}.profile-row p,.detail-label,.detail-value{font-size:13px}
+.progress-meta,.course-row,.activity-row,.course-row small,.activity-row small{font-size:12px}.result-head strong{font-size:15px}.result-details div,.result-details b{font-size:12px}
+.qr-help,.qr-status,.notice,.camera-placeholder,.verification,.login-aside-foot,.back-link,.login-subtitle,.form-options,.form-field span,.toggle-password,.login-secure,.login-error{font-size:13px;line-height:1.55}
+.button-small,.sign-out{min-height:44px;padding:9px 14px;font-size:14px}.field-input,.form-field input{min-height:46px;font-size:16px}.login-submit{min-height:48px;font-size:14px}
+.toast{font-size:14px;padding:14px 18px}.table{font-size:13px}.table th,.table td{padding:12px 9px}
+.workflow-ribbon small,.small-muted,.panel-subtitle,.panel-copy,.notice strong,.notice summary,.undertaking-check,.document-options legend,.document-option strong,.document-option small,.document-option em,.quantity-control,.paper-count,.request-total,.form-field small,.form-error,.mini-flow,.request-card-head h3,.review-card h3,.request-id,.request-facts,.status-pill,.qr-help,.resubmit-form h3,.empty-state strong,.empty-state p,.verified-card p,.subtle-button,.dialog-kicker,.dialog-copy,.backup-code-display small,.backup-code-form label,.payment-qr figcaption{font-size:12px;line-height:1.55}
+.request-card-head h3,.review-card h3{font-size:16px}.request-id,.status-pill{font-size:12px}.request-facts{font-size:12px}.document-option{padding:13px 11px}.quantity-control input{height:40px;font-size:16px}.form-field input[type=file]{font-size:13px}.form-error{min-height:20px}
+.workflow-ribbon li>span{height:30px;width:30px;font-size:12px}.workflow-ribbon li:not(:last-child):after{top:14px}.workflow-panel{padding:18px}.qr-output{width:min(270px,100%)}.backup-code-display code{font-size:20px}
+.empty-state strong{font-size:15px}.error-card h1{font-size:24px}.error-card p,.dialog-copy{font-size:14px}.undertaking-dialog h2{font-size:24px}
+.payment-qr figcaption{font-size:12px}
+@media(max-width:620px){
+  .section-heading p,.hero-description,.portal-card p,.login-aside-copy p{font-size:14px}
+  .welcome-row h1{font-size:27px}.welcome-row p{font-size:13px}.date-chip{font-size:12px}
+  .stats-grid{grid-template-columns:1fr}.stat-card:last-child:nth-child(odd){grid-column:auto}.stat-card{min-height:0;padding:14px}
+  .login-aside-copy h1{font-size:38px}.login-aside-foot{font-size:12px}.login-card-wrap{padding:28px 20px}
+  .workflow-ribbon small{font-size:11px}.workflow-ribbon{grid-template-columns:repeat(4,1fr)}
+}
