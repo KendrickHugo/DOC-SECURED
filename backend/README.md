@@ -14,3 +14,7 @@ Run `./start.ps1` from this folder. The API serves port 8001 and creates `portal
 - `POST /api/registrar/verify-qr`, `POST /api/registrar/requests/{id}/claim`, `GET /api/registrar/audit`
 
 All workflow routes require a signed bearer session and enforce the role that owns the action. Receipt images are limited to 2 MB and stored under a generated filename outside the public frontend. The audit table uses SQLite triggers to prevent update and delete operations.
+
+## Vercel persistence
+
+Vercel functions cannot share SQLite files or receipt uploads from `/tmp`. For the hosted app, connect the Neon Postgres project and make its pooled connection string available as `DATABASE_URL` (or `POSTGRES_URL`). Requests, audit events, and uploaded receipt bytes are stored in Postgres. Before deploying the hosted backend, also set `APP_ENV=production`, `PORTAL_SESSION_SECRET` (at least 32 random characters), and `PORTAL_AES256_KEY_B64` (base64 for exactly 32 random bytes). The API intentionally refuses to start on Vercel if the database or production secrets are missing. Local development continues to use SQLite.

@@ -26,20 +26,34 @@ from pydantic import BaseModel, Field
 
 from .crypto_bridge import decrypt_json, encrypt_json
 
+try:
+    import psycopg
+    from psycopg.rows import dict_row
+except ImportError:  # PostgreSQL is only needed by hosted deployments.
+    psycopg = None
+    dict_row = None
+
 ROOT = Path(__file__).resolve().parents[1]
 ON_VERCEL = any(os.environ.get(name) for name in ("VERCEL", "VERCEL_ENV", "VERCEL_URL"))
 RUNTIME_DIR = Path("/tmp/docsecure") if ON_VERCEL else ROOT
 DATABASE = Path(os.environ.get("PORTAL_DATABASE", RUNTIME_DIR / "portal_demo.sqlite3"))
 UPLOADS = Path(os.environ.get("PORTAL_UPLOADS", RUNTIME_DIR / "private_uploads"))
+DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or os.environ.get("POSTGRES_PRISMA_URL", "")
+USE_POSTGRES = bool(DATABASE_URL)
+INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError) if USE_POSTGRES and psycopg else (sqlite3.IntegrityError,)
+if ON_VERCEL and not USE_POSTGRES:
+    raise RuntimeError("Connect a persistent Postgres database to Vercel before serving requests")
+if USE_POSTGRES and psycopg is None:
+    raise RuntimeError("Install psycopg to connect to the configured Postgres database")
 APP_ENV = os.environ.get("APP_ENV", "development").lower()
 SESSION_SECRET = os.environ.get("PORTAL_SESSION_SECRET", "")
-if APP_ENV == "production" and len(SESSION_SECRET) < 32:
+if (APP_ENV == "production" or ON_VERCEL) and len(SESSION_SECRET) < 32:
     raise RuntimeError("Set PORTAL_SESSION_SECRET to a random secret of at least 32 characters")
 if len(SESSION_SECRET) < 32:
     SESSION_SECRET = secrets.token_urlsafe(48)
 
 DEMO_KEY = base64.b64encode(hashlib.sha256(b"DOC-SECURE local demo AES key only").digest()).decode("ascii")
-if APP_ENV == "production" and not os.environ.get("PORTAL_AES256_KEY_B64"):
+if (APP_ENV == "production" or ON_VERCEL) and not os.environ.get("PORTAL_AES256_KEY_B64"):
     raise RuntimeError("Set PORTAL_AES256_KEY_B64 in production")
 try:
     AES_KEY = base64.b64decode(os.environ.get("PORTAL_AES256_KEY_B64", DEMO_KEY), validate=True)
@@ -88,13 +102,26 @@ app.add_middleware(
 )
 
 
+class PostgresConnection:
+    def __init__(self, connection: Any):
+        self.connection = connection
+
+    def execute(self, statement: str, parameters: tuple[Any, ...] = ()):
+        return self.connection.execute(statement.replace("?", "%s"), parameters)
+
+
 @contextmanager
-def database() -> Iterator[sqlite3.Connection]:
-    connection = sqlite3.connect(DATABASE, timeout=15)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
+def database() -> Iterator[Any]:
+    if USE_POSTGRES:
+        connection = psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=10)
+        wrapped = PostgresConnection(connection)
+    else:
+        connection = sqlite3.connect(DATABASE, timeout=15)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        wrapped = connection
     try:
-        yield connection
+        yield wrapped
         connection.commit()
     except Exception:
         connection.rollback()
@@ -125,6 +152,71 @@ def now_iso() -> str:
 def init_database() -> None:
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     UPLOADS.mkdir(parents=True, exist_ok=True)
+    if USE_POSTGRES:
+        with database() as connection:
+            statements = [
+                """CREATE TABLE IF NOT EXISTS users (
+                    identifier TEXT PRIMARY KEY, role TEXT NOT NULL, name TEXT NOT NULL,
+                    password_salt BYTEA NOT NULL, password_digest BYTEA NOT NULL,
+                    pin_digest BYTEA, token_digest BYTEA)""",
+                """CREATE TABLE IF NOT EXISTS students (
+                    student_id TEXT PRIMARY KEY, name TEXT NOT NULL, program TEXT NOT NULL,
+                    email TEXT NOT NULL, enrollment_status TEXT NOT NULL,
+                    balance_cents INTEGER NOT NULL, units INTEGER NOT NULL,
+                    holds_json TEXT NOT NULL DEFAULT '[]')""",
+                """CREATE TABLE IF NOT EXISTS document_requests (
+                    id TEXT PRIMARY KEY, student_id TEXT NOT NULL REFERENCES students(student_id),
+                    document_ids_json TEXT NOT NULL, document_quantities_json TEXT NOT NULL DEFAULT '{}',
+                    amount_cents INTEGER NOT NULL, or_number TEXT NOT NULL UNIQUE,
+                    undertaking_signed INTEGER NOT NULL, undertaking_version TEXT NOT NULL,
+                    proof_filename TEXT NOT NULL, proof_mime TEXT NOT NULL, proof_path TEXT NOT NULL,
+                    proof_data BYTEA, status TEXT NOT NULL, rejection_stage TEXT, rejection_reason TEXT,
+                    payment_verified_by TEXT, payment_verified_at TEXT, reviewed_by TEXT, reviewed_at TEXT,
+                    qr_nonce_hash TEXT, qr_expires_at BIGINT, qr_used_at TEXT,
+                    backup_code_hash TEXT, backup_code_expires_at BIGINT, backup_code_used_at TEXT,
+                    counter_verified_by TEXT, counter_verified_at TEXT, claimed_by TEXT, claimed_at TEXT,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS audit_log (
+                    id BIGSERIAL PRIMARY KEY, actor_id TEXT NOT NULL, actor_role TEXT NOT NULL,
+                    action TEXT NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL,
+                    details_json TEXT NOT NULL, created_at TEXT NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS counter_code_attempts (
+                    id BIGSERIAL PRIMARY KEY, actor_id TEXT NOT NULL, attempted_at BIGINT NOT NULL)""",
+                "CREATE INDEX IF NOT EXISTS idx_requests_student_created ON document_requests(student_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_requests_status_created ON document_requests(status, created_at DESC)",
+                "ALTER TABLE students ADD COLUMN IF NOT EXISTS holds_json TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS document_quantities_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_hash TEXT",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_expires_at BIGINT",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_used_at TEXT",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS proof_data BYTEA",
+            ]
+            for statement in statements:
+                connection.execute(statement)
+            connection.execute("""CREATE OR REPLACE FUNCTION docsecure_audit_log_immutable()
+                RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'Audit log is append-only'; END; $$ LANGUAGE plpgsql""")
+            connection.execute("""DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'audit_log_no_update') THEN
+                  CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log FOR EACH ROW EXECUTE FUNCTION docsecure_audit_log_immutable();
+                END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'audit_log_no_delete') THEN
+                  CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION docsecure_audit_log_immutable();
+                END IF;
+                END $$""")
+            for user in DEMO_USERS:
+                salt, digest = password_hash(user["password"])
+                pin_digest = hashlib.sha256(user["pin"].encode()).digest() if user["pin"] else None
+                token_digest = hashlib.sha256(user["token"].encode()).digest() if user["token"] else None
+                connection.execute(
+                    "INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (identifier) DO NOTHING",
+                    (user["identifier"], user["role"], user["name"], salt, digest, pin_digest, token_digest),
+                )
+            for student, holds in ((SAMPLE_STUDENT, ["Library clearance pending"]), (SECOND_SAMPLE_STUDENT, [])):
+                connection.execute(
+                    "INSERT INTO students (student_id, name, program, email, enrollment_status, balance_cents, units, holds_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (student_id) DO NOTHING",
+                    (*student.values(), json.dumps(holds)),
+                )
+        return
     with database() as connection:
         connection.executescript(
             """
@@ -143,7 +235,7 @@ def init_database() -> None:
               document_ids_json TEXT NOT NULL, document_quantities_json TEXT NOT NULL DEFAULT '{}', amount_cents INTEGER NOT NULL,
               or_number TEXT NOT NULL UNIQUE, undertaking_signed INTEGER NOT NULL,
               undertaking_version TEXT NOT NULL, proof_filename TEXT NOT NULL,
-              proof_mime TEXT NOT NULL, proof_path TEXT NOT NULL,
+              proof_mime TEXT NOT NULL, proof_path TEXT NOT NULL, proof_data BLOB,
               status TEXT NOT NULL, rejection_stage TEXT, rejection_reason TEXT,
               payment_verified_by TEXT, payment_verified_at TEXT,
               reviewed_by TEXT, reviewed_at TEXT,
@@ -182,6 +274,7 @@ def init_database() -> None:
             ("backup_code_hash", "TEXT"),
             ("backup_code_expires_at", "INTEGER"),
             ("backup_code_used_at", "TEXT"),
+            ("proof_data", "BLOB"),
         ):
             if name not in request_columns:
                 connection.execute(f"ALTER TABLE document_requests ADD COLUMN {name} {declaration}")
@@ -303,7 +396,7 @@ def get_student(student_id: str) -> dict[str, Any]:
     return student
 
 
-def decode_proof(filename: str, mime: str, encoded: str) -> tuple[str, Path]:
+def decode_proof(filename: str, mime: str, encoded: str) -> tuple[str, Path, bytes]:
     allowed = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
     if mime not in allowed:
         raise HTTPException(status_code=415, detail="Upload a PNG, JPEG, or WebP payment screenshot.")
@@ -319,9 +412,10 @@ def decode_proof(filename: str, mime: str, encoded: str) -> tuple[str, Path]:
         raise HTTPException(status_code=415, detail="The file contents do not match the selected image type.")
     stored_name = f"{uuid.uuid4().hex}{allowed[mime]}"
     target = UPLOADS / stored_name
-    target.write_bytes(data)
+    if not USE_POSTGRES:
+        target.write_bytes(data)
     clean_name = Path(filename).name.replace("\x00", "")[:120] or "payment-proof"
-    return clean_name, target
+    return clean_name, target, data
 
 
 def document_names(ids: list[str], quantities: dict[str, int]) -> list[str]:
@@ -365,9 +459,12 @@ def row_with_details(row: sqlite3.Row, include_proof: bool = False) -> dict[str,
     item["studentName"] = item.pop("student_name", "")
     item["proofFilename"] = item.pop("proof_filename")
     item["proofMime"] = item.pop("proof_mime")
+    proof_data = item.pop("proof_data", None)
     if include_proof:
         file_path = Path(item.pop("proof_path"))
-        if file_path.exists():
+        if proof_data is not None:
+            item["proofDataUrl"] = f"data:{item['proofMime']};base64,{base64.b64encode(bytes(proof_data)).decode('ascii')}"
+        elif file_path.exists():
             item["proofDataUrl"] = f"data:{item['proofMime']};base64,{base64.b64encode(file_path.read_bytes()).decode('ascii')}"
     else:
         item.pop("proof_path", None)
@@ -398,7 +495,7 @@ def get_request(request_id: str) -> dict[str, Any]:
 
 def add_request(student_id: str, document_ids: list[str], document_quantities: dict[str, int], or_number: str, undertaking: bool,
                 undertaking_version: str | None, proof_filename: str, proof_mime: str,
-                proof_path: Path, actor: dict[str, str], request_id: str | None = None) -> str:
+                proof_path: Path, proof_data: bytes, actor: dict[str, str], request_id: str | None = None) -> str:
     request_id = request_id or str(uuid.uuid4())
     total_cents = sum(round(DOCUMENTS[item]["fee"] * 100) * document_quantities[item] for item in document_ids)
     timestamp = now_iso()
@@ -408,17 +505,17 @@ def add_request(student_id: str, document_ids: list[str], document_quantities: d
                 existing = connection.execute("SELECT status FROM document_requests WHERE id = ? AND student_id = ?", (request_id, student_id)).fetchone()
                 if existing:
                     connection.execute(
-                        "UPDATE document_requests SET document_quantities_json=?, amount_cents=?, or_number=?, proof_filename=?, proof_mime=?, proof_path=?, undertaking_signed=?, undertaking_version=?, status='PENDING_PAYMENT_REVIEW', rejection_stage=NULL, rejection_reason=NULL, payment_verified_by=NULL, payment_verified_at=NULL, reviewed_by=NULL, reviewed_at=NULL, qr_nonce_hash=NULL, qr_expires_at=NULL, qr_used_at=NULL, backup_code_hash=NULL, backup_code_expires_at=NULL, backup_code_used_at=NULL, counter_verified_by=NULL, counter_verified_at=NULL, claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
-                        (json.dumps(document_quantities, sort_keys=True), total_cents, or_number, proof_filename, proof_mime, str(proof_path), int(undertaking), undertaking_version or "", timestamp, request_id),
+                        "UPDATE document_requests SET document_quantities_json=?, amount_cents=?, or_number=?, proof_filename=?, proof_mime=?, proof_path=?, proof_data=?, undertaking_signed=?, undertaking_version=?, status='PENDING_PAYMENT_REVIEW', rejection_stage=NULL, rejection_reason=NULL, payment_verified_by=NULL, payment_verified_at=NULL, reviewed_by=NULL, reviewed_at=NULL, qr_nonce_hash=NULL, qr_expires_at=NULL, qr_used_at=NULL, backup_code_hash=NULL, backup_code_expires_at=NULL, backup_code_used_at=NULL, counter_verified_by=NULL, counter_verified_at=NULL, claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
+                        (json.dumps(document_quantities, sort_keys=True), total_cents, or_number, proof_filename, proof_mime, str(proof_path), proof_data, int(undertaking), undertaking_version or "", timestamp, request_id),
                     )
                     audit(connection, actor["identifier"], actor["role"], "REQUEST_RESUBMITTED", "document_request", request_id, {"orNumber": or_number})
                     return request_id
             connection.execute(
-                "INSERT INTO document_requests (id, student_id, document_ids_json, document_quantities_json, amount_cents, or_number, undertaking_signed, undertaking_version, proof_filename, proof_mime, proof_path, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT_REVIEW', ?, ?)",
-                (request_id, student_id, json.dumps(document_ids), json.dumps(document_quantities, sort_keys=True), total_cents, or_number, int(undertaking), undertaking_version or "", proof_filename, proof_mime, str(proof_path), timestamp, timestamp),
+                "INSERT INTO document_requests (id, student_id, document_ids_json, document_quantities_json, amount_cents, or_number, undertaking_signed, undertaking_version, proof_filename, proof_mime, proof_path, proof_data, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT_REVIEW', ?, ?)",
+                (request_id, student_id, json.dumps(document_ids), json.dumps(document_quantities, sort_keys=True), total_cents, or_number, int(undertaking), undertaking_version or "", proof_filename, proof_mime, str(proof_path), proof_data, timestamp, timestamp),
             )
             audit(connection, actor["identifier"], actor["role"], "REQUEST_SUBMITTED", "document_request", request_id, {"documentIds": document_ids, "documentQuantities": document_quantities, "orNumber": or_number, "amount": total_cents / 100, "undertakingSigned": undertaking})
-    except sqlite3.IntegrityError as exc:
+    except INTEGRITY_ERRORS as exc:
         proof_path.unlink(missing_ok=True)
         raise HTTPException(status_code=409, detail="That Official Receipt number is already attached to a request.") from exc
     return request_id
@@ -491,9 +588,9 @@ def create_request(body: CreateRequest, user: dict[str, str] = Depends(require_r
         raise HTTPException(status_code=422, detail="Review and accept the digital undertaking before submitting.")
     if not body.orNumber.strip():
         raise HTTPException(status_code=422, detail="Enter the payment Official Receipt number.")
-    filename, proof_path = decode_proof(body.proofFilename, body.proofMime, body.proofBase64)
+    filename, proof_path, proof_data = decode_proof(body.proofFilename, body.proofMime, body.proofBase64)
     request_id = add_request(user["identifier"], document_ids, document_quantities, body.orNumber.strip(), body.undertakingSigned,
-                             body.undertakingVersion, filename, body.proofMime, proof_path, user)
+                             body.undertakingVersion, filename, body.proofMime, proof_path, proof_data, user)
     return {"request": get_request(request_id), "message": "Request submitted for cashier payment review."}
 
 
@@ -506,14 +603,14 @@ def resubmit_request(request_id: str, body: ResubmitRequest, user: dict[str, str
     student = get_student(user["identifier"])
     if student["holds"] and (not body.undertakingSigned or body.undertakingVersion != UNDERTAKING_VERSION):
         raise HTTPException(status_code=422, detail="Review and accept the digital undertaking before resubmitting.")
-    filename, proof_path = decode_proof(body.proofFilename, body.proofMime, body.proofBase64)
+    filename, proof_path, proof_data = decode_proof(body.proofFilename, body.proofMime, body.proofBase64)
     previous = Path(row["proof_path"])
     ids = json.loads(row["document_ids_json"])
     quantities = json.loads(row["document_quantities_json"] or "{}")
     quantities = {document_id: int(quantities.get(document_id, 1)) for document_id in ids}
     try:
         add_request(user["identifier"], ids, quantities, body.orNumber.strip(), body.undertakingSigned,
-                    body.undertakingVersion, filename, body.proofMime, proof_path, user, request_id)
+                    body.undertakingVersion, filename, body.proofMime, proof_path, proof_data, user, request_id)
     except Exception:
         raise
     previous.unlink(missing_ok=True)
