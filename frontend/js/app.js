@@ -19,14 +19,14 @@
         refreshing = true;
         refresh().catch(() => {}).finally(() => { refreshing = false; });
       }
-    }, 10000);
+    }, 5000);
   }
 
   async function api(path, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (token()) headers.Authorization = `Bearer ${token()}`;
     if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-    const response = await fetch(`${API}${path}`, { ...options, credentials: "include", headers });
+    const response = await fetch(`${API}${path}`, { ...options, cache: "no-store", credentials: "include", headers });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
       const error = new Error(result.detail || `Request failed (${response.status}).`);
@@ -211,9 +211,17 @@
       const body = { ...proof, orNumber: new FormData(form).get("orNumber"), undertakingSigned: Boolean(undertakingAccepted), undertakingVersion: options.undertakingVersion };
       if (!requestId) { body.documentIds = selected; body.documentQuantities = quantities; }
       const path = requestId ? `/api/students/requests/${encodeURIComponent(requestId)}/resubmit` : "/api/students/requests";
-      await api(path, { method: "POST", body: JSON.stringify(body) });
+      const result = await api(path, { method: "POST", body: JSON.stringify(body) });
       toast(requestId ? "Updated receipt proof submitted." : "Request submitted for cashier review.");
-      await studentDashboard({ name: "Student" });
+      if (result?.request) {
+        const list = document.getElementById("request-list");
+        const existing = list?.querySelector(`[data-request-id="${CSS.escape(result.request.id)}"]`);
+        if (existing) existing.outerHTML = requestCard(result.request);
+        else list?.insertAdjacentHTML("afterbegin", requestCard(result.request));
+        attachRequestActions(result.request, options);
+        const progressCount = document.querySelectorAll(".stats-grid .stat-value")[1];
+        if (progressCount && list) progressCount.textContent = list.querySelectorAll('.status-pill:not(.status-claimed):not(.status-rejected)').length;
+      }
     } catch (failure) { error.textContent = failure.message; }
     finally { if (submitButton?.isConnected) { submitButton.disabled = false; submitButton.textContent = originalButtonText; } }
   }
@@ -222,7 +230,7 @@
     const rejection = request.rejectionReason ? `<div class="notice alert-notice"><strong>Correction needed · ${esc(request.rejectionStage || "review")}</strong><span>${esc(request.rejectionReason)}</span></div>` : "";
     const qr = request.status === "APPROVED" ? `<div class="qr-request" id="qr-${esc(request.id)}"><button class="button-small" data-qr="${esc(request.id)}">Generate one-time encrypted QR</button><p class="small-muted">Valid until it is scanned or the request is claimed. Keep it ready for your campus visit.</p></div>` : "";
     const resubmit = request.status === "REJECTED" ? `<form class="resubmit-form" data-resubmit="${esc(request.id)}"><h3>Upload corrected payment proof</h3><input name="orNumber" required placeholder="Updated OR number"><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><label class="undertaking-check"><input type="checkbox" ${request.undertakingSigned ? "checked" : ""}><span>Confirm the digital undertaking</span></label><p class="form-error" role="alert"></p><button class="button-small outline">Resubmit proof</button></form>` : "";
-    return `<article class="request-card"><div class="request-card-head"><div><span class="request-id">REQUEST ${esc(request.id.slice(0, 8).toUpperCase())}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="status-pill status-${esc(request.status.toLowerCase())}">${esc(statusLabel(request.status))}</span></div><div class="request-facts"><span>Submitted ${esc(new Date(request.createdAt).toLocaleString("en-PH"))}</span><span>OR ${esc(request.orNumber)}</span><span>${money(request.amount)}</span></div>${rejection}${qr}${resubmit}</article>`;
+    return `<article class="request-card" data-request-id="${esc(request.id)}"><div class="request-card-head"><div><span class="request-id">REQUEST ${esc(request.id.slice(0, 8).toUpperCase())}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="status-pill status-${esc(request.status.toLowerCase())}">${esc(statusLabel(request.status))}</span></div><div class="request-facts"><span>Submitted ${esc(new Date(request.createdAt).toLocaleString("en-PH"))}</span><span>OR ${esc(request.orNumber)}</span><span>${money(request.amount)}</span></div>${rejection}${qr}${resubmit}</article>`;
   }
 
   function attachRequestActions(request, options) {
