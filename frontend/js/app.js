@@ -9,6 +9,18 @@
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const money = (value) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(value || 0);
   const token = () => sessionStorage.getItem("portal_access_token");
+  let refreshTimer = null;
+  let refreshing = false;
+
+  function enableAutoRefresh(refresh) {
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => {
+      if (document.visibilityState === "visible" && !refreshing) {
+        refreshing = true;
+        refresh().catch(() => {}).finally(() => { refreshing = false; });
+      }
+    }, 10000);
+  }
 
   async function api(path, options = {}) {
     const headers = { ...(options.headers || {}) };
@@ -110,6 +122,7 @@
     document.getElementById("request-form").addEventListener("submit", (event) => submitRequest(event, options));
     document.getElementById("refresh-requests").addEventListener("click", () => refreshStudentRequests(options));
     requests.forEach(request => attachRequestActions(request, options));
+    enableAutoRefresh(() => refreshStudentRequests(options, true));
     const undertakingDetails = document.querySelector(".notice details");
     if (undertakingDetails) {
       const agreementText = undertakingDetails.querySelector("p").textContent;
@@ -136,7 +149,7 @@
     }
   }
 
-  async function refreshStudentRequests(options) {
+  async function refreshStudentRequests(options, silent = false) {
     const button = document.getElementById("refresh-requests");
     if (!button || button.disabled) return;
     button.disabled = true;
@@ -147,8 +160,8 @@
       if (!list) return;
       list.innerHTML = requests.map(requestCard).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
       requests.forEach(request => attachRequestActions(request, options));
-      toast("Request statuses updated.");
-    } catch (error) { toast(error.message); }
+      if (!silent) toast("Request statuses updated.");
+    } catch (error) { if (!silent) toast(error.message); }
     finally { if (button.isConnected) { button.disabled = false; button.textContent = "Refresh status"; } }
   }
 
@@ -190,6 +203,9 @@
     const undertakingField = form.querySelector('[name="undertakingSigned"]') || document.getElementById("undertaking-signed");
     const undertakingAccepted = undertakingField?.type === "checkbox" ? undertakingField.checked : undertakingField?.value === "true";
     if (options.undertakingRequired && !undertakingAccepted) { error.textContent = "Accept the digital undertaking to continue."; return; }
+    const submitButton = form.querySelector('button[type="submit"], button:not([type])');
+    const originalButtonText = submitButton?.textContent;
+    if (submitButton) { submitButton.disabled = true; submitButton.textContent = "Sending securely…"; }
     try {
       const proof = await imagePayload(file);
       const body = { ...proof, orNumber: new FormData(form).get("orNumber"), undertakingSigned: Boolean(undertakingAccepted), undertakingVersion: options.undertakingVersion };
@@ -199,6 +215,7 @@
       toast(requestId ? "Updated receipt proof submitted." : "Request submitted for cashier review.");
       await studentDashboard({ name: "Student" });
     } catch (failure) { error.textContent = failure.message; }
+    finally { if (submitButton?.isConnected) { submitButton.disabled = false; submitButton.textContent = originalButtonText; } }
   }
 
   function requestCard(request) {
@@ -243,16 +260,60 @@
     } catch (error) { toast(error.message); }
   }
 
-  async function cashierDashboard(user) {
-    const queue = await api("/api/cashier/payment-queue");
-    const queueHtml = queue.map((request) => `<article class="review-card"><div class="request-card-head"><div><span class="request-id">${esc(request.studentName)} · ${esc(request.studentId)}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="badge pending">PAYMENT PROOF</span></div><div class="request-facts"><span>Amount ${money(request.amount)}</span><span>OR ${esc(request.orNumber)}</span><span>${request.undertakingSigned ? "Undertaking signed" : "No undertaking"}</span></div><img class="proof-preview" src="${esc(request.proofDataUrl)}" alt="Payment screenshot for OR ${esc(request.orNumber)}"><div class="decision-actions"><button class="button-small" data-payment-valid="${esc(request.id)}">Verify OR &amp; receipt</button><button class="button-small danger-button" data-payment-reject="${esc(request.id)}">Reject proof</button></div></article>`).join("") || `<div class="empty-state"><span>✓</span><strong>All caught up</strong><p>New document request payments will show in this review queue.</p></div>`;
-    shell(user, `<div class="stats-grid">${stat("WAITING FOR PAYMENT REVIEW", queue.length, "Receipt and OR verification", "◷")}${stat("PAYMENT STAGE", "03 / 07", "Cashier validates OR evidence", "₱")}${stat("NEXT HANDOFF", "Registrar", "Verified requests move to request review", "→")}</div><div class="content-grid"><section class="panel wide-panel" id="payment-queue"><div class="panel-heading"><div><h2>Payment proof queue</h2><p class="panel-subtitle">Review each receipt screenshot and bind its OR reference to the request.</p></div><button class="subtle-button" id="reload-queue">Refresh queue</button></div><div class="review-list">${queueHtml}</div></section><section class="panel" id="account-lookup"><div class="panel-heading"><h2>Student account lookup</h2></div><form id="account-form" class="search-row"><input class="field-input" name="studentId" required placeholder="Student ID"><button class="button-small">Search</button></form><div id="account-result"></div></section></div>`, "payment-queue");
-    document.getElementById("reload-queue").addEventListener("click", () => cashierDashboard(user).catch(showError));
+  function cashierRequestCard(request) {
+    return `<article class="review-card"><div class="request-card-head"><div><span class="request-id">${esc(request.studentName)} Â· ${esc(request.studentId)}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="badge pending">PAYMENT PROOF</span></div><div class="request-facts"><span>Amount ${money(request.amount)}</span><span>OR ${esc(request.orNumber)}</span><span>${request.undertakingSigned ? "Undertaking signed" : "No undertaking"}</span></div><img class="proof-preview" src="${esc(request.proofDataUrl)}" alt="Payment screenshot for OR ${esc(request.orNumber)}"><div class="decision-actions"><button class="button-small" data-payment-valid="${esc(request.id)}">Verify OR &amp; receipt</button><button class="button-small danger-button" data-payment-reject="${esc(request.id)}">Reject proof</button></div></article>`;
+  }
+
+  function bindCashierQueueActions() {
     document.querySelectorAll("[data-payment-valid]").forEach((button) => button.addEventListener("click", () => reviewPayment(button.dataset.paymentValid, true)));
     document.querySelectorAll("[data-payment-reject]").forEach((button) => button.addEventListener("click", () => {
       const reason = window.prompt("Why is this receipt or OR number invalid?");
       if (reason?.trim()) reviewPayment(button.dataset.paymentReject, false, reason.trim());
     }));
+  }
+
+  async function refreshCashierQueue() {
+    const queue = await api("/api/cashier/payment-queue");
+    const list = document.querySelector("#payment-queue .review-list");
+    if (!list) return;
+    list.innerHTML = queue.map(cashierRequestCard).join("") || `<div class="empty-state"><span>✓</span><strong>All caught up</strong><p>New document request payments will show in this review queue.</p></div>`;
+    const count = document.querySelector(".stats-grid .stat-value");
+    if (count) count.textContent = queue.length;
+    bindCashierQueueActions();
+  }
+
+  function registrarRequestCard(request) {
+    return `<article class="review-card"><div class="request-card-head"><div><span class="request-id">${esc(request.studentName)} · ${esc(request.studentId)}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="badge">CASHIER VERIFIED</span></div><div class="request-facts"><span>Fee ${money(request.amount)}</span><span>Verified OR ${esc(request.orNumber)}</span><span>${request.undertakingSigned ? "Undertaking signed" : "No undertaking"}</span></div><img class="proof-preview" src="${esc(request.proofDataUrl)}" alt="Verified payment proof"><div class="decision-actions"><button class="button-small" data-approve="${esc(request.id)}">Approve &amp; enable QR</button><button class="button-small danger-button" data-reject="${esc(request.id)}">Reject with reason</button></div></article>`;
+  }
+
+  function bindRegistrarQueueActions() {
+    document.querySelectorAll("[data-approve]").forEach((button) => button.addEventListener("click", () => decideRequest(button.dataset.approve, "approve")));
+    document.querySelectorAll("[data-reject]").forEach((button) => button.addEventListener("click", () => {
+      const reason = window.prompt("Give the student a specific correction or rejection reason:");
+      if (reason?.trim()) decideRequest(button.dataset.reject, "reject", reason.trim());
+    }));
+  }
+
+  async function refreshRegistrarQueue() {
+    const [queue, audits] = await Promise.all([api("/api/registrar/requests"), api("/api/registrar/audit")]);
+    const list = document.querySelector("#registrar-queue .review-list");
+    if (!list) return;
+    list.innerHTML = queue.map(registrarRequestCard).join("") || `<div class="empty-state"><strong>No pending registrar decisions</strong><p>Cashier-verified requests will appear here.</p></div>`;
+    const values = document.querySelectorAll(".stats-grid .stat-value");
+    if (values[0]) values[0].textContent = queue.length;
+    if (values[2]) values[2].textContent = audits.length;
+    const auditBody = document.querySelector("#audit-trail tbody");
+    if (auditBody) auditBody.innerHTML = audits.map(entry => `<tr><td>${esc(new Date(entry.createdAt).toLocaleString("en-PH"))}</td><td>${esc(entry.actorRole)} · ${esc(entry.actorId)}</td><td>${esc(entry.action.replaceAll("_", " "))}</td><td>${esc(entry.targetId.slice(0, 8))}</td></tr>`).join("") || `<tr><td colspan="4">No activity has been recorded yet.</td></tr>`;
+    bindRegistrarQueueActions();
+  }
+
+  async function cashierDashboard(user) {
+    const queue = await api("/api/cashier/payment-queue");
+    const queueHtml = queue.map(cashierRequestCard).join("") || `<div class="empty-state"><strong>All caught up</strong><p>New document request payments will show in this review queue.</p></div>`;
+    shell(user, `<div class="stats-grid">${stat("WAITING FOR PAYMENT REVIEW", queue.length, "Receipt and OR verification", "◷")}${stat("PAYMENT STAGE", "03 / 07", "Cashier validates OR evidence", "₱")}${stat("NEXT HANDOFF", "Registrar", "Verified requests move to request review", "→")}</div><div class="content-grid"><section class="panel wide-panel" id="payment-queue"><div class="panel-heading"><div><h2>Payment proof queue</h2><p class="panel-subtitle">Review each receipt screenshot and bind its OR reference to the request.</p></div><button class="subtle-button" id="reload-queue">Refresh queue</button></div><div class="review-list">${queueHtml}</div></section><section class="panel" id="account-lookup"><div class="panel-heading"><h2>Student account lookup</h2></div><form id="account-form" class="search-row"><input class="field-input" name="studentId" required placeholder="Student ID"><button class="button-small">Search</button></form><div id="account-result"></div></section></div>`, "payment-queue");
+    document.getElementById("reload-queue").addEventListener("click", () => refreshCashierQueue().catch(showError));
+    bindCashierQueueActions();
+    enableAutoRefresh(refreshCashierQueue);
     document.getElementById("account-form").addEventListener("submit", async (event) => {
       event.preventDefault(); const id = new FormData(event.currentTarget).get("studentId"); const target = document.getElementById("account-result");
       try { const record = await api(`/api/cashier/students/${encodeURIComponent(id)}`); target.innerHTML = `<div class="notice"><strong>${esc(record.name)}</strong><br>${esc(record.program)} · Balance ${money(record.balance)}<br>Clearance holds: ${record.holds.map(esc).join(", ") || "None"}</div>`; }
@@ -268,15 +329,12 @@
   let scanner = null;
   async function registrarDashboard(user) {
     const [queue, audits] = await Promise.all([api("/api/registrar/requests"), api("/api/registrar/audit")]);
-    const queueHtml = queue.map((request) => `<article class="review-card"><div class="request-card-head"><div><span class="request-id">${esc(request.studentName)} · ${esc(request.studentId)}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="badge">CASHIER VERIFIED</span></div><div class="request-facts"><span>Fee ${money(request.amount)}</span><span>Verified OR ${esc(request.orNumber)}</span><span>${request.undertakingSigned ? "Undertaking signed" : "No undertaking"}</span></div><img class="proof-preview" src="${esc(request.proofDataUrl)}" alt="Verified payment proof"><div class="decision-actions"><button class="button-small" data-approve="${esc(request.id)}">Approve &amp; enable QR</button><button class="button-small danger-button" data-reject="${esc(request.id)}">Reject with reason</button></div></article>`).join("") || `<div class="empty-state"><span>✓</span><strong>No pending registrar decisions</strong><p>Cashier-verified document requests will appear here.</p></div>`;
+    const queueHtml = queue.map(registrarRequestCard).join("") || `<div class="empty-state"><strong>No pending registrar decisions</strong><p>Cashier-verified requests will appear here.</p></div>`;
     const auditRows = audits.map(entry => `<tr><td>${esc(new Date(entry.createdAt).toLocaleString("en-PH"))}</td><td>${esc(entry.actorRole)} · ${esc(entry.actorId)}</td><td>${esc(entry.action.replaceAll("_", " "))}</td><td>${esc(entry.targetId.slice(0, 8))}</td></tr>`).join("") || `<tr><td colspan="4">No activity has been recorded yet.</td></tr>`;
     shell(user, `<div class="stats-grid">${stat("PENDING REQUEST REVIEWS", queue.length, "Payment verified by cashier", "◷")}${stat("REVIEW QUEUE", "04 / 07", "Audit the request and OR binding", "▤")}${stat("AUDIT EVENTS", audits.length, "Append-only system history", "✓")}</div><div class="content-grid"><section class="panel wide-panel" id="registrar-queue"><div class="panel-heading"><div><h2>Request review &amp; decision</h2><p class="panel-subtitle">Check the selected documents, receipt, OR and undertaking before deciding.</p></div><button class="subtle-button" id="reload-registrar">Refresh queue</button></div><div class="review-list">${queueHtml}</div></section><section class="panel scanner-panel" id="counter-scanner"><div class="panel-heading"><div><h2>Counter QR scanner</h2><p class="panel-subtitle">AES-256-GCM authenticity · expiry · replay defense</p></div></div><div class="camera-frame" id="camera-frame"><div id="qr-reader"></div><div class="camera-placeholder"><span>▦</span><strong>Scan approved request QR</strong>Only current, single-use codes are accepted.</div></div><div class="camera-actions"><button class="button-small" id="start-scan">Start camera</button><button class="button-small outline" id="stop-scan" disabled>Stop</button></div><form id="backup-code-form" class="backup-code-form"><label>Camera backup code<input name="code" required autocomplete="off" maxlength="19" placeholder="ABCD-EF12-3456-7890"></label><button class="button-small outline" type="submit">Verify backup code</button></form><div id="scan-result" class="verification"></div></section></div><section class="panel" id="audit-trail"><div class="panel-heading"><div><h2>Immutable audit trail</h2><p class="panel-subtitle">Submission, review, QR verification and fulfillment actions are appended here.</p></div></div><div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Request</th></tr></thead><tbody>${auditRows}</tbody></table></div></section>`, "registrar-queue");
-    document.getElementById("reload-registrar").addEventListener("click", () => registrarDashboard(user).catch(showError));
-    document.querySelectorAll("[data-approve]").forEach((button) => button.addEventListener("click", () => decideRequest(button.dataset.approve, "approve")));
-    document.querySelectorAll("[data-reject]").forEach((button) => button.addEventListener("click", () => {
-      const reason = window.prompt("Give the student a specific correction or rejection reason:");
-      if (reason?.trim()) decideRequest(button.dataset.reject, "reject", reason.trim());
-    }));
+    document.getElementById("reload-registrar").addEventListener("click", () => refreshRegistrarQueue().catch(showError));
+    bindRegistrarQueueActions();
+    enableAutoRefresh(refreshRegistrarQueue);
     document.getElementById("start-scan").addEventListener("click", startScanner);
     document.getElementById("stop-scan").addEventListener("click", stopScanner);
     document.getElementById("backup-code-form").addEventListener("submit", verifyBackupCode);
