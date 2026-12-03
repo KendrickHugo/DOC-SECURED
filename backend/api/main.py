@@ -68,7 +68,9 @@ PROGRAM_GROUPS = {
     ),
     "School of Business": ("BSBA Marketing Management", "BSBA Operations Management"),
     "Hospitality and Tourism": ("BS Hospitality Management", "BS Tourism Management"),
-    "School of Education": ("Bachelor of Elementary Education", "Bachelor of Secondary Education"),
+    "School of Education": (
+        "Bachelor of Elementary Education", "Bachelor of Secondary Education", "Values Education",
+    ),
     "Library and Information Science": ("Bachelor of Library and Information Science",),
 }
 PROGRAMS = {program for programs in PROGRAM_GROUPS.values() for program in programs}
@@ -189,8 +191,8 @@ def provision_staff_accounts() -> None:
         for identifier, role, name, env_key, _ in STAFF_ACCOUNTS
     ]
     passwords = [password for _, _, _, password in accounts]
-    if any(not 16 <= len(password) <= 200 for password in passwords) or len(set(passwords)) != len(accounts):
-        raise ValueError("Set distinct CASHIER_PASSWORD and REGISTRAR_PASSWORD values of 16–200 characters.")
+    if any(not 10 <= len(password) <= 200 for password in passwords) or len(set(passwords)) != len(accounts):
+        raise ValueError("Set distinct CASHIER_PASSWORD and REGISTRAR_PASSWORD values of 10–200 characters.")
 
     with database() as connection:
         for identifier, role, name, password in accounts:

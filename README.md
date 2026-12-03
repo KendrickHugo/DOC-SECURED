@@ -82,7 +82,7 @@ Use the **Services** framework preset with the existing root Vercel configuratio
 | PORTAL_AES256_KEY_B64 | Base64 encoding of exactly 32 random bytes for document QR encryption |
 | APP_ENV | production |
 
-From the backend directory, apply the account schema and seed the staff accounts. The seed command uses the same schema and migrations as API startup. Set CASHIER_PASSWORD and REGISTRAR_PASSWORD to distinct secrets of 16–200 characters in backend/.env or the shell.
+From the backend directory, apply the account schema and seed the staff accounts. The seed command uses the same schema and migrations as API startup. Set CASHIER_PASSWORD and REGISTRAR_PASSWORD to distinct secrets of 10–200 characters in backend/.env or the shell.
 
 ```powershell
 uv run --with-requirements requirements.txt python seed_staff.py
