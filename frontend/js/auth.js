@@ -18,19 +18,28 @@
     '<label>Year level<select name="yearLevel" required><option value="">Select year</option>' +
     options(years) + '</select></label></div>' : "";
 
+  function passwordField(name, label, newPassword) {
+    const hint = newPassword && name === "password" ? '<small>At least 8 characters</small>' : "";
+    const autocomplete = newPassword ? "new-password" : "current-password";
+    const minimum = newPassword ? ' minlength="8"' : "";
+    return '<div class="auth-password"><label for="' + name + '">' + label + hint + '</label>' +
+      '<div class="auth-password-control"><input id="' + name + '" name="' + name +
+      '" type="password" autocomplete="' + autocomplete + '"' + minimum + ' maxlength="200" required>' +
+      '<button type="button" class="auth-password-toggle" aria-controls="' + name +
+      '" aria-label="Show ' + label.toLowerCase() + '">Show</button></div></div>';
+  }
+
   panel.innerHTML = [
     '<div class="auth-form-card">',
-    '<p class="auth-product">DOC-SECURE</p>',
     registering ? '<h2>Create your student account</h2>' : '<h2>Sign in</h2>',
     registering ? '<p>Use your university student number to register.</p>' :
       '<p>Access your student, cashier, or registrar workspace.</p>',
     '<form id="auth-form">',
-    registering ? '<label>Student number<input name="identifier" autocomplete="username" placeholder="2023-00145" pattern="[0-9]{4}-[0-9]{5}" maxlength="10" required></label>' :
+    registering ? '<label>Student number<input name="identifier" autocomplete="username" inputmode="numeric" placeholder="2022000543" pattern="[0-9]{10}" title="Enter exactly 10 digits" maxlength="10" required></label>' :
       '<label>Student number or username<input name="identifier" autocomplete="username" maxlength="80" required></label>',
     registrationFields,
-    registering ? '<label>Password <small>At least 8 characters</small><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>' :
-      '<label>Password<input name="password" type="password" autocomplete="current-password" maxlength="200" required></label>',
-    registering ? '<label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" maxlength="200" required></label>' : "",
+    passwordField("password", "Password", registering),
+    registering ? passwordField("confirmPassword", "Confirm password", true) : "",
     '<button class="auth-submit" type="submit">' + (registering ? "Create student account" : "Sign in") + '</button>',
     '<p class="auth-error" role="alert"></p></form>',
     registering ? '<p class="auth-switch">Already registered? <a href="/login">Sign in</a></p>' :
@@ -39,7 +48,18 @@
   ].join("");
 
   const form = document.getElementById("auth-form");
-  const button = form.querySelector("button");
+  const button = form.querySelector(".auth-submit");
+  for (const toggle of form.querySelectorAll(".auth-password-toggle")) {
+    toggle.addEventListener("click", () => {
+      const name = toggle.getAttribute("aria-controls");
+      const field = form.elements[name];
+      const show = field.type === "password";
+      field.type = show ? "text" : "password";
+      toggle.textContent = show ? "Hide" : "Show";
+      const label = name === "password" ? "password" : "confirmation password";
+      toggle.setAttribute("aria-label", toggle.textContent + " " + label);
+    });
+  }
   const error = form.querySelector(".auth-error");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();

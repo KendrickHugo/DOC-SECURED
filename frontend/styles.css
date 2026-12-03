@@ -204,13 +204,6 @@ body{font-size:16px;-webkit-font-smoothing:auto}
 }
 .auth-form-card h2 { margin: 0; color: var(--ua-blue); font: 600 36px/1.08 Cambria, Georgia, serif; }
 .auth-form-card p { color: #435371; line-height: 1.5; }
-.auth-form-card .auth-product {
-  margin: 0 0 12px;
-  color: var(--ua-blue);
-  font-size: 12px;
-  font-weight: 750;
-  letter-spacing: .14em;
-}
 .auth-form-card form { display: grid; gap: 14px; margin-top: 22px; }
 .auth-form-card label { display: grid; gap: 5px; font-size: 14px; font-weight: 650; }
 .auth-form-card small { font-weight: 400; color: #435371; }
@@ -256,3 +249,21 @@ body{font-size:16px;-webkit-font-smoothing:auto}
   .auth-intro p { margin-bottom: 0; }
   .auth-location { display: none; }
 }
+
+.auth-password label { margin-bottom: 5px; }
+.auth-password-control { position: relative; }
+.auth-password-control input { padding-right: 74px; }
+.auth-password-toggle {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 60px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 4px;
+  background: #eaf1f9;
+  color: var(--ua-blue);
+  font: 650 14px system-ui, sans-serif;
+  cursor: pointer;
+}
+.auth-password-toggle:hover { background: #dbe6f7; }

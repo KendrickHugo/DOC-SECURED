@@ -159,6 +159,32 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def provision_staff_accounts() -> None:
+    accounts = (
+        ("cashier", "School Cashier", os.environ.get("CASHIER_PASSWORD", "")),
+        ("registrar", "School Registrar", os.environ.get("REGISTRAR_PASSWORD", "")),
+    )
+    passwords = [password for _, _, password in accounts]
+    if any(not 16 <= len(password) <= 200 for password in passwords) or len(set(passwords)) != len(accounts):
+        raise ValueError("Set distinct CASHIER_PASSWORD and REGISTRAR_PASSWORD values of 16–200 characters.")
+
+    with database() as connection:
+        for role, name, password in accounts:
+            existing = connection.execute(
+                "SELECT role FROM users WHERE identifier=?", (role,),
+            ).fetchone()
+            if existing:
+                if existing["role"] != role:
+                    raise ValueError(f"Staff username {role} is already in use.")
+                continue
+            salt, digest = password_hash(password)
+            connection.execute(
+                """INSERT INTO users (identifier, role, name, password_salt, password_digest, created_at)
+                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (identifier) DO NOTHING""",
+                (role, role, name, salt, digest, now_iso()),
+            )
+
+
 def init_database() -> None:
     DATABASE.parent.mkdir(parents=True, exist_ok=True)
     UPLOADS.mkdir(parents=True, exist_ok=True)
@@ -299,6 +325,8 @@ def init_database() -> None:
 
 
 init_database()
+if ON_VERCEL and os.environ.get("CASHIER_PASSWORD") and os.environ.get("REGISTRAR_PASSWORD"):
+    provision_staff_accounts()
 
 
 def b64url(data: bytes) -> str:
@@ -349,7 +377,7 @@ class LoginRequest(BaseModel):
 
 
 class RegistrationRequest(LoginRequest):
-    identifier: str = Field(pattern=r"^[0-9]{4}-[0-9]{5}$")
+    identifier: str = Field(pattern=r"^[0-9]{10}$")
     name: str = Field(min_length=1, max_length=120)
     course: str = Field(max_length=12)
     yearLevel: str = Field(max_length=20)
