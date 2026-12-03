@@ -80,6 +80,15 @@ DEMO_USERS = [
     {"role": "registrar", "identifier": "REG-00158", "password": "RegistrarDemo!2026", "name": "Alex Morgan", "pin": None, "token": "REG-UA-7319"},
 ]
 DEMO_IDENTIFIERS = {user["identifier"] for user in DEMO_USERS}
+STAFF_ACCOUNTS = (
+    ("CASHIER-ADMIN", "cashier", "School Cashier", "CASHIER_PASSWORD", "CASHIER-PASS"),
+    ("REGISTRAR-ADMIN", "registrar", "School Registrar", "REGISTRAR_PASSWORD", "REGISTRAR-PASS"),
+)
+LOCAL_STAFF = [
+    {"identifier": identifier, "role": role, "name": name, "password": demo_password, "pin": None, "token": None}
+    for identifier, role, name, _, demo_password in STAFF_ACCOUNTS
+]
+PUBLIC_STAFF_PASSWORDS = {account["identifier"]: account["password"] for account in LOCAL_STAFF}
 DOCUMENTS = {
     "GRADES": {"id": "GRADES", "name": "Copy of Grades", "fee": 150.0, "prerequisite": "Active student record"},
     "TOR": {"id": "TOR", "name": "Transcript of Records", "fee": 500.0, "prerequisite": "Library and financial clearance"},
@@ -160,28 +169,28 @@ def now_iso() -> str:
 
 
 def provision_staff_accounts() -> None:
-    accounts = (
-        ("cashier", "School Cashier", os.environ.get("CASHIER_PASSWORD", "")),
-        ("registrar", "School Registrar", os.environ.get("REGISTRAR_PASSWORD", "")),
-    )
-    passwords = [password for _, _, password in accounts]
+    accounts = [
+        (identifier, role, name, os.environ.get(env_key, ""))
+        for identifier, role, name, env_key, _ in STAFF_ACCOUNTS
+    ]
+    passwords = [password for _, _, _, password in accounts]
     if any(not 16 <= len(password) <= 200 for password in passwords) or len(set(passwords)) != len(accounts):
         raise ValueError("Set distinct CASHIER_PASSWORD and REGISTRAR_PASSWORD values of 16–200 characters.")
 
     with database() as connection:
-        for role, name, password in accounts:
+        for identifier, role, name, password in accounts:
             existing = connection.execute(
-                "SELECT role FROM users WHERE identifier=?", (role,),
+                "SELECT role FROM users WHERE identifier=?", (identifier,),
             ).fetchone()
             if existing:
                 if existing["role"] != role:
-                    raise ValueError(f"Staff username {role} is already in use.")
+                    raise ValueError(f"Staff username {identifier} is already in use.")
                 continue
             salt, digest = password_hash(password)
             connection.execute(
                 """INSERT INTO users (identifier, role, name, password_salt, password_digest, created_at)
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (identifier) DO NOTHING""",
-                (role, role, name, salt, digest, now_iso()),
+                (identifier, role, name, salt, digest, now_iso()),
             )
 
 
@@ -304,7 +313,7 @@ def init_database() -> None:
                 connection.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
         if PRODUCTION:
             return
-        for user in DEMO_USERS:
+        for user in DEMO_USERS + LOCAL_STAFF:
             if connection.execute("SELECT 1 FROM users WHERE identifier = ?", (user["identifier"],)).fetchone():
                 continue
             salt, digest = password_hash(user["password"])
@@ -589,7 +598,10 @@ def authenticate(body: LoginRequest, response: Response) -> dict[str, str]:
     if (
         not row or not hmac.compare_digest(candidate, row["password_digest"])
         or row["role"] not in PORTALS
-        or (PRODUCTION and (identifier in DEMO_IDENTIFIERS or row["pin_digest"] or row["token_digest"]))
+        or (PRODUCTION and (
+            identifier in DEMO_IDENTIFIERS or row["pin_digest"] or row["token_digest"]
+            or body.password == PUBLIC_STAFF_PASSWORDS.get(identifier)
+        ))
     ):
         raise HTTPException(status_code=401, detail="The student number, username, or password is incorrect.")
     return signed_in(response, identifier, row["role"])

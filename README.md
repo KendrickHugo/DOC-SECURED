@@ -53,8 +53,8 @@ The local backend seeds these sample identities into its SQLite database on firs
 |---|---|---|
 | Student | `2024-01842` | `StudentDemo!2026` |
 | Student | `2024-01843` | `StudentDemo!2026` |
-| Cashier | `EMP-00421` | `CashierDemo!2026` |
-| Registrar | `REG-00158` | `RegistrarDemo!2026` |
+| Cashier | `CASHIER-ADMIN` | `CASHIER-PASS` |
+| Registrar | `REGISTRAR-ADMIN` | `REGISTRAR-PASS` |
 
 These are public demo credentials, not real UA accounts. Passwords are stored as salted scrypt hashes. Do not reuse them or expose the demo backend as a production login service.
 
@@ -88,7 +88,7 @@ From the backend directory, apply the account schema and seed the staff accounts
 uv run --with-requirements requirements.txt python seed_staff.py
 ```
 
-The staff accounts sign in as cashier and registrar. The seeder preserves existing passwords. To provision staff directly on Vercel, add both password variables to the Production environment and redeploy. The API creates any missing staff accounts on startup and preserves existing passwords.
+The staff accounts sign in as `CASHIER-ADMIN` and `REGISTRAR-ADMIN`. Vercel uses the staff passwords configured in its Production environment. To provision staff directly on Vercel, add both password variables to the Production environment and redeploy. The API creates any missing staff accounts on startup and preserves existing passwords.
 
 Self-registration creates a student-only account and a self-reported profile. It cannot claim an existing profile by entering its student number. Verify student identities through a university-controlled process before connecting this deployment to official student records. New Postgres databases start without the local demo identities, and production blocks sign-in for demo identifiers carried over from older deployments.
 
