@@ -185,7 +185,7 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def provision_staff_accounts() -> None:
+def provision_staff_accounts(revision: int = 0) -> None:
     accounts = [
         (identifier, role, name, os.environ.get(env_key, ""))
         for identifier, role, name, env_key, _ in STAFF_ACCOUNTS
@@ -197,17 +197,25 @@ def provision_staff_accounts() -> None:
     with database() as connection:
         for identifier, role, name, password in accounts:
             existing = connection.execute(
-                "SELECT role FROM users WHERE identifier=?", (identifier,),
+                "SELECT role, staff_password_revision FROM users WHERE identifier=?", (identifier,),
             ).fetchone()
             if existing:
                 if existing["role"] != role:
                     raise ValueError(f"Staff username {identifier} is already in use.")
-                continue
+                if existing["staff_password_revision"] >= revision:
+                    continue
             salt, digest = password_hash(password)
             connection.execute(
-                """INSERT INTO users (identifier, role, name, password_salt, password_digest, created_at)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (identifier) DO NOTHING""",
-                (identifier, role, name, salt, digest, now_iso()),
+                """INSERT INTO users
+                (identifier, role, name, password_salt, password_digest, created_at, staff_password_revision)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (identifier) DO UPDATE SET
+                    password_salt = excluded.password_salt,
+                    password_digest = excluded.password_digest,
+                    staff_password_revision = excluded.staff_password_revision
+                WHERE users.role = excluded.role
+                    AND users.staff_password_revision < excluded.staff_password_revision""",
+                (identifier, role, name, salt, digest, now_iso(), revision),
             )
 
 
@@ -328,6 +336,8 @@ def init_database() -> None:
         for column in ("course", "year_level", "created_at"):
             if column not in user_columns:
                 connection.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+        if "staff_password_revision" not in user_columns:
+            connection.execute("ALTER TABLE users ADD COLUMN staff_password_revision INTEGER NOT NULL DEFAULT 0")
         if PRODUCTION:
             return
         for user in DEMO_USERS + LOCAL_STAFF:
@@ -352,7 +362,7 @@ def init_database() -> None:
 
 init_database()
 if ON_VERCEL and os.environ.get("CASHIER_PASSWORD") and os.environ.get("REGISTRAR_PASSWORD"):
-    provision_staff_accounts()
+    provision_staff_accounts(int(os.environ.get("STAFF_PASSWORD_REVISION") or "0"))
 
 
 def b64url(data: bytes) -> str:

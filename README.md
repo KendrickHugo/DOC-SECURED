@@ -88,7 +88,7 @@ From the backend directory, apply the account schema and seed the staff accounts
 uv run --with-requirements requirements.txt python seed_staff.py
 ```
 
-The staff accounts sign in as `CASHIER-ADMIN` and `REGISTRAR-ADMIN`. Vercel uses the staff passwords configured in its Production environment. To provision staff directly on Vercel, add both password variables to the Production environment and redeploy. The API creates any missing staff accounts on startup and preserves existing passwords.
+The staff accounts sign in as `CASHIER-ADMIN` and `REGISTRAR-ADMIN`. Vercel uses the staff passwords configured in its Production environment. To provision staff directly on Vercel, add both password variables to the Production environment and redeploy. The API creates any missing staff accounts on startup. To rotate both existing passwords, update both secret values, set STAFF_PASSWORD_REVISION to a positive integer higher than the previous revision, and redeploy.
 
 Self-registration creates a student-only account and a self-reported profile. It cannot claim an existing profile by entering its student number. Verify student identities through a university-controlled process before connecting this deployment to official student records. New Postgres databases start without the local demo identities, and production blocks sign-in for demo identifiers carried over from older deployments.
 
