@@ -253,6 +253,7 @@ def init_database() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_requests_status_created ON document_requests(status, created_at DESC)",
                 "ALTER TABLE students ADD COLUMN IF NOT EXISTS holds_json TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS document_quantities_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS qr_download TEXT",
                 "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_hash TEXT",
                 "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_expires_at BIGINT",
                 "ALTER TABLE document_requests ADD COLUMN IF NOT EXISTS backup_code_used_at TEXT",
@@ -325,6 +326,7 @@ def init_database() -> None:
         request_columns = {row["name"] for row in connection.execute("PRAGMA table_info(document_requests)")}
         for name, declaration in (
             ("document_quantities_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("qr_download", "TEXT"),
             ("backup_code_hash", "TEXT"),
             ("backup_code_expires_at", "INTEGER"),
             ("backup_code_used_at", "TEXT"),
@@ -537,6 +539,8 @@ def row_with_details(row: sqlite3.Row, include_proof: bool = False) -> dict[str,
     item["studentName"] = item.pop("student_name", "")
     item["proofFilename"] = item.pop("proof_filename")
     item["proofMime"] = item.pop("proof_mime")
+    item["qrAvailable"] = item["status"] == "APPROVED" and item["qr_used_at"] is None
+    item.pop("qr_download", None)
     proof_data = item.pop("proof_data", None)
     if include_proof:
         file_path = Path(item.pop("proof_path"))
@@ -583,7 +587,7 @@ def add_request(student_id: str, document_ids: list[str], document_quantities: d
                 existing = connection.execute("SELECT status FROM document_requests WHERE id = ? AND student_id = ?", (request_id, student_id)).fetchone()
                 if existing:
                     connection.execute(
-                        "UPDATE document_requests SET document_quantities_json=?, amount_cents=?, or_number=?, proof_filename=?, proof_mime=?, proof_path=?, proof_data=?, undertaking_signed=?, undertaking_version=?, status='PENDING_PAYMENT_REVIEW', rejection_stage=NULL, rejection_reason=NULL, payment_verified_by=NULL, payment_verified_at=NULL, reviewed_by=NULL, reviewed_at=NULL, qr_nonce_hash=NULL, qr_expires_at=NULL, qr_used_at=NULL, backup_code_hash=NULL, backup_code_expires_at=NULL, backup_code_used_at=NULL, counter_verified_by=NULL, counter_verified_at=NULL, claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
+                        "UPDATE document_requests SET document_quantities_json=?, amount_cents=?, or_number=?, proof_filename=?, proof_mime=?, proof_path=?, proof_data=?, undertaking_signed=?, undertaking_version=?, status='PENDING_PAYMENT_REVIEW', rejection_stage=NULL, rejection_reason=NULL, payment_verified_by=NULL, payment_verified_at=NULL, reviewed_by=NULL, reviewed_at=NULL, qr_nonce_hash=NULL, qr_expires_at=NULL, qr_used_at=NULL, qr_download=NULL, backup_code_hash=NULL, backup_code_expires_at=NULL, backup_code_used_at=NULL, counter_verified_by=NULL, counter_verified_at=NULL, claimed_by=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
                         (json.dumps(document_quantities, sort_keys=True), total_cents, or_number, proof_filename, proof_mime, str(proof_path), proof_data, int(undertaking), undertaking_version or "", timestamp, request_id),
                     )
                     audit(connection, actor["identifier"], actor["role"], "REQUEST_RESUBMITTED", "document_request", request_id, {"orNumber": or_number})
@@ -746,15 +750,24 @@ def resubmit_request(request_id: str, body: ResubmitRequest, user: dict[str, str
 
 
 @app.post("/api/students/requests/{request_id}/qr")
-def issue_request_qr(request_id: str, user: dict[str, str] = Depends(require_role("student"))) -> dict[str, Any]:
+def issue_request_qr(request_id: str, response: Response, user: dict[str, str] = Depends(require_role("student"))) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
     with database() as connection:
-        row = connection.execute("SELECT * FROM document_requests WHERE id=? AND student_id=?", (request_id, user["identifier"])).fetchone()
+        # Serialize first issuance so concurrent requests get the same download.
+        if not USE_POSTGRES:
+            connection.execute("BEGIN IMMEDIATE")
+        query = "SELECT * FROM document_requests WHERE id=? AND student_id=?"
+        if USE_POSTGRES:
+            query += " FOR UPDATE"
+        row = connection.execute(query, (request_id, user["identifier"])).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Document request not found.")
         if row["status"] != "APPROVED":
             raise HTTPException(status_code=409, detail="A QR code is available only after registrar approval.")
         if row["qr_used_at"]:
             raise HTTPException(status_code=409, detail="This request QR was already used at the counter.")
+        if row["qr_download"]:
+            return decrypt_json(json.loads(row["qr_download"]), AES_KEY, AAD + b":download")
         issued_at = int(time.time())
         nonce = secrets.token_urlsafe(24)
         backup_code = secrets.token_hex(8).upper()
@@ -769,10 +782,16 @@ def issue_request_qr(request_id: str, user: dict[str, str] = Depends(require_rol
             "timestamp": issued_at, "nonce": nonce,
         }
         envelope = encrypt_json(payload, AES_KEY, AAD)
-        connection.execute("UPDATE document_requests SET qr_nonce_hash=?, qr_expires_at=NULL, qr_used_at=NULL, backup_code_hash=?, backup_code_expires_at=NULL, backup_code_used_at=NULL, updated_at=? WHERE id=?", (hashlib.sha256(nonce.encode()).hexdigest(), backup_code_hash, now_iso(), row["id"]))
+        display_code = "-".join(backup_code[index:index + 4] for index in range(0, len(backup_code), 4))
+        download = {"payload": envelope, "backupCode": display_code, "filename": "DOC-SECURE_Request_QR.png"}
+        encrypted_download = json.dumps(encrypt_json(download, AES_KEY, AAD + b":download"))
+        connection.execute(
+            """UPDATE document_requests SET qr_nonce_hash=?, qr_expires_at=NULL, qr_download=?,
+               backup_code_hash=?, backup_code_expires_at=NULL, backup_code_used_at=NULL, updated_at=? WHERE id=?""",
+            (hashlib.sha256(nonce.encode()).hexdigest(), encrypted_download, backup_code_hash, now_iso(), row["id"]),
+        )
         audit(connection, user["identifier"], user["role"], "QR_ISSUED", "document_request", row["id"], {"expiresAt": None})
-    display_code = "-".join(backup_code[index:index + 4] for index in range(0, len(backup_code), 4))
-    return {"payload": envelope, "backupCode": display_code, "filename": "DOC-SECURE_Request_QR.png"}
+        return download
 
 
 @app.get("/api/cashier/payment-queue")
@@ -858,8 +877,13 @@ def verify_request_qr(body: EnvelopeRequest, user: dict[str, str] = Depends(requ
                 or bool(row["undertaking_signed"]) != bool(payload.get("undertakingSigned"))):
             raise HTTPException(status_code=400, detail="The QR details do not match the approved request.")
         timestamp_text = now_iso()
-        connection.execute("UPDATE document_requests SET qr_used_at=?, counter_verified_by=?, counter_verified_at=?, updated_at=? WHERE id=? AND qr_used_at IS NULL",
-                           (timestamp_text, user["identifier"], timestamp_text, timestamp_text, request_id))
+        updated = connection.execute(
+            """UPDATE document_requests SET qr_used_at=?, qr_download=NULL, counter_verified_by=?, counter_verified_at=?, updated_at=?
+               WHERE id=? AND status='APPROVED' AND qr_used_at IS NULL AND qr_nonce_hash=?""",
+            (timestamp_text, user["identifier"], timestamp_text, timestamp_text, request_id, nonce_hash),
+        )
+        if updated.rowcount != 1:
+            raise HTTPException(status_code=409, detail="This QR is no longer valid.")
         audit(connection, user["identifier"], user["role"], "QR_VERIFIED_AT_COUNTER", "document_request", request_id, {"orNumber": row["or_number"], "nonceHash": nonce_hash})
     request = get_request(request_id)
     return {"verified": True, "request": request, "message": "QR verified. Confirm physical document handover to mark this request claimed."}
@@ -895,8 +919,8 @@ def verify_backup_code(body: BackupCodeRequest, user: dict[str, str] = Depends(r
                 else:
                     timestamp_text = now_iso()
                     updated = connection.execute(
-                        "UPDATE document_requests SET backup_code_used_at=?, qr_used_at=?, counter_verified_by=?, counter_verified_at=?, updated_at=? WHERE id=? AND qr_used_at IS NULL AND backup_code_used_at IS NULL",
-                        (timestamp_text, timestamp_text, user["identifier"], timestamp_text, timestamp_text, row["id"]),
+                        "UPDATE document_requests SET backup_code_used_at=?, qr_used_at=?, qr_download=NULL, counter_verified_by=?, counter_verified_at=?, updated_at=? WHERE id=? AND status='APPROVED' AND qr_used_at IS NULL AND backup_code_used_at IS NULL AND backup_code_hash=?",
+                        (timestamp_text, timestamp_text, user["identifier"], timestamp_text, timestamp_text, row["id"], code_hash),
                     )
                     if updated.rowcount != 1:
                         error_status = 409
