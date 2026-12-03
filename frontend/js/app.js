@@ -349,25 +349,48 @@
 
   async function startScanner() {
     if (!window.Html5Qrcode) return toast("The QR scanner library is unavailable. Check your connection and reload.");
-    const start = document.getElementById("start-scan"); const stop = document.getElementById("stop-scan");
+    const start = document.getElementById("start-scan");
+    const stop = document.getElementById("stop-scan");
+    start.disabled = true;
     try {
-      start.disabled = true; stop.disabled = false;
-      scanner = new Html5Qrcode("qr-reader");
+      const activeScanner = new Html5Qrcode("qr-reader");
+      scanner = activeScanner;
       document.getElementById("camera-frame").classList.add("scanning");
-      await scanner.start({ facingMode: "environment" }, { fps: 8, qrbox: { width: 220, height: 220 } }, handleScan, () => {});
-    } catch (error) { start.disabled = false; stop.disabled = true; toast(`Could not start camera: ${error}`); }
+      await activeScanner.start(
+        { facingMode: "environment" },
+        { fps: 8, qrbox: (width, height) => {
+          const size = Math.floor(Math.min(width, height) * 0.75);
+          return { width: size, height: size };
+        } },
+        handleScan,
+        () => {}
+      );
+      if (scanner === activeScanner) stop.disabled = false;
+    } catch (error) {
+      await stopScanner();
+      toast(`Could not start camera: ${error}`);
+    }
   }
 
   async function stopScanner() {
-    if (scanner?.isScanning) await scanner.stop().catch(() => {});
-    if (scanner) await scanner.clear().catch(() => {});
+    const activeScanner = scanner;
     scanner = null;
-    const start = document.getElementById("start-scan"); const stop = document.getElementById("stop-scan");
-    if (start) start.disabled = false; if (stop) stop.disabled = true;
-    document.getElementById("camera-frame")?.classList.remove("scanning");
+    try {
+      if (activeScanner?.isScanning) await activeScanner.stop();
+      activeScanner?.clear();
+    } catch (error) {
+      console.warn("Camera cleanup failed.", error);
+    } finally {
+      const start = document.getElementById("start-scan");
+      const stop = document.getElementById("stop-scan");
+      if (start) start.disabled = false;
+      if (stop) stop.disabled = true;
+      document.getElementById("camera-frame")?.classList.remove("scanning");
+    }
   }
 
   async function handleScan(raw) {
+    if (!scanner) return;
     await stopScanner();
     const target = document.getElementById("scan-result");
     target.classList.add("visible"); target.innerHTML = `<div class="notice">Checking GCM authentication, expiry, request binding and single-use nonce…</div>`;
