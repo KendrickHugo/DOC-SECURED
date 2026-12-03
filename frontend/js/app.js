@@ -2,13 +2,11 @@
 (() => {
   const role = document.body.dataset.role || "student";
   const app = document.getElementById("app");
-  const localHost = ["localhost", "127.0.0.1"].includes(location.hostname);
-  const API = window.PORTAL_API_BASE || (localHost ? "http://localhost:8001" : "");
+  const API = window.PORTAL_API_BASE || "";
   const roleName = { student: "Student", cashier: "Cashier", registrar: "Registrar" };
   const stageNames = ["Sign in", "Checklist", "Payment", "Review", "Approval", "QR scan", "Claim"];
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const money = (value) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(value || 0);
-  const token = () => sessionStorage.getItem("portal_access_token");
   let refreshTimer = null;
   let refreshing = false;
 
@@ -24,7 +22,6 @@
 
   async function api(path, options = {}) {
     const headers = { ...(options.headers || {}) };
-    if (token()) headers.Authorization = `Bearer ${token()}`;
     if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
     const response = await fetch(`${API}${path}`, { ...options, cache: "no-store", credentials: "include", headers });
     if (!response.ok) {
@@ -34,35 +31,6 @@
       throw error;
     }
     return response.status === 204 ? null : response.json();
-  }
-
-  function loginView(error = "") {
-    const settings = {
-      student: ["Student ID", "e.g. 2024-01842", "Your campus, at your pace.", null],
-      cashier: ["Cashier employee ID", "e.g. EMP-00421", "Every detail, in balance.", ["Terminal PIN", "terminalPin"]],
-      registrar: ["Registrar staff ID", "e.g. REG-00158", "Good records move us forward.", ["Security token", "securityToken"]]
-    }[role];
-    document.title = "DOC-SECURE | University of the Assumption";
-    app.innerHTML = `<main class="login-screen"><section class="login-aside"><a class="brand" href="index.html"><span class="brand-mark">UA</span><span>DOC-SECURE <small>UNIVERSITY OF THE ASSUMPTION</small></span></a><div class="login-aside-copy"><div class="eyebrow"><span class="eyebrow-line"></span> ${role.toUpperCase()} PORTAL</div><h1>${settings[2]}</h1><p>Request and verify official university documents in one secure workflow.</p></div><div class="login-aside-foot">University of the Assumption · DOC-SECURE</div></section><section class="login-card-wrap"><div class="login-card"><a class="back-link" href="../../index.html">← &nbsp; All portals</a><h2>Welcome back</h2><p class="login-subtitle">Sign in to your ${roleName[role].toLowerCase()} account.</p><form id="login-form"><label class="form-field"><span>${settings[0]}</span><input type="text" name="identifier" required autocomplete="username" placeholder="${settings[1]}"></label>${settings[3] ? `<label class="form-field"><span>${settings[3][0]}</span><input type="text" name="${settings[3][1]}" required autocomplete="one-time-code"></label>` : ""}<label class="form-field"><span>Password</span><div class="password-wrap"><input name="password" required type="password" autocomplete="current-password"><button type="button" class="toggle-password" id="toggle-password">Show</button></div></label><p class="login-error" role="alert">${esc(error)}</p><button class="login-submit">Sign in to ${roleName[role].toLowerCase()} portal &nbsp; →</button></form><p class="login-secure">⌑ &nbsp; Protected role-based access</p></div></section></main>`;
-    document.getElementById("toggle-password").addEventListener("click", (event) => {
-      const input = document.querySelector(".password-wrap input");
-      input.type = input.type === "password" ? "text" : "password";
-      event.currentTarget.textContent = input.type === "password" ? "Show" : "Hide";
-    });
-    document.getElementById("login-form").addEventListener("submit", signIn);
-  }
-
-  async function signIn(event) {
-    event.preventDefault();
-    const button = event.currentTarget.querySelector(".login-submit");
-    button.disabled = true;
-    button.textContent = "Signing in…";
-    const values = Object.fromEntries(new FormData(event.currentTarget));
-    try {
-      const result = await api(`/api/auth/${role}`, { method: "POST", body: JSON.stringify(values) });
-      sessionStorage.setItem("portal_access_token", result.access_token);
-      location.href = `../../${role}.html`;
-    } catch (error) { loginView(error.message); }
   }
 
   async function imagePayload(file) {
@@ -86,16 +54,21 @@
     const nav = role === "student" ? [["overview", "Overview"], ["request-form", "Request a document"], ["student-payment", "Pay by QR"], ["my-requests", "My requests"]]
       : role === "cashier" ? [["payment-queue", "Payment review"], ["account-lookup", "Student lookup"]]
         : [["registrar-queue", "Request review"], ["counter-scanner", "Counter scanner"], ["audit-trail", "Audit trail"]];
-    app.innerHTML = `<div class="workspace"><aside class="sidebar"><a class="brand" href="index.html"><span class="brand-mark">UA</span><span>DOC-SECURE <small>UNIVERSITY OF THE ASSUMPTION</small></span></a><div class="side-label">${roleName[role].toUpperCase()} WORKSPACE</div><nav class="side-nav">${nav.map(([id, label], index) => `<a href="#${id}" class="${active === id ? "active" : ""}"><span>${["⌂", "▤", "◉"][index % 3]}</span>${label}</a>`).join("")}</nav><div class="side-bottom"><div class="help-box"><strong>Seven clear steps</strong><p>From the request checklist to secure document release.</p><a href="#workflow">View request flow ↓</a></div><div class="user-mini"><span class="avatar">${esc(user.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><span>${esc(user.name)}<small>${roleName[role]} account</small></span></div></div></aside><section class="main-area"><header class="topbar"><div class="breadcrumbs">University of the Assumption &nbsp; / &nbsp; <b>${roleName[role]} workspace</b></div><div class="topbar-right"><span>DOC-SECURE</span><button class="sign-out" id="sign-out" type="button">Sign out</button></div></header><main class="dashboard"><div class="welcome-row"><div><div class="eyebrow"><span class="eyebrow-line"></span> SECURE DOCUMENT SERVICES</div><h1>${esc(user.greeting || `Welcome, ${user.name.split(" ")[0]}.`)}</h1><p>${esc(user.program || "Encrypted QR document requests · UA Registrar's Office")}</p></div><div class="date-chip">${new Intl.DateTimeFormat("en-PH", { dateStyle: "medium" }).format(new Date())}</div></div><section id="workflow" class="workflow-panel"><div class="panel-heading"><h2>Request lifecycle</h2><span class="small-muted">Seven stages · live status</span></div>${workflow()}</section>${content}</main></section></div><div class="toast" role="status" aria-live="polite"></div>`;
+    app.innerHTML = `<div class="workspace"><aside class="sidebar"><a class="brand" href="/"><span class="brand-mark">UA</span><span>DOC-SECURE <small>UNIVERSITY OF THE ASSUMPTION</small></span></a><div class="side-label">${roleName[role].toUpperCase()} WORKSPACE</div><nav class="side-nav">${nav.map(([id, label], index) => `<a href="#${id}" class="${active === id ? "active" : ""}"><span>${["⌂", "▤", "◉"][index % 3]}</span>${label}</a>`).join("")}</nav><div class="side-bottom"><div class="help-box"><strong>Seven clear steps</strong><p>From the request checklist to secure document release.</p><a href="#workflow">View request flow ↓</a></div><div class="user-mini"><span class="avatar">${esc(user.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><span>${esc(user.name)}<small>${roleName[role]} account</small></span></div></div></aside><section class="main-area"><header class="topbar"><div class="breadcrumbs">University of the Assumption &nbsp; / &nbsp; <b>${roleName[role]} workspace</b></div><div class="topbar-right"><span>DOC-SECURE</span><button class="sign-out" id="sign-out" type="button">Sign out</button></div></header><main class="dashboard"><div class="welcome-row"><div><div class="eyebrow"><span class="eyebrow-line"></span> SECURE DOCUMENT SERVICES</div><h1>${esc(user.greeting || `Welcome, ${user.name.split(" ")[0]}.`)}</h1><p>${esc(user.program || "Encrypted QR document requests · UA Registrar's Office")}</p></div><div class="date-chip">${new Intl.DateTimeFormat("en-PH", { dateStyle: "medium" }).format(new Date())}</div></div><section id="workflow" class="workflow-panel"><div class="panel-heading"><h2>Request lifecycle</h2><span class="small-muted">Seven stages · live status</span></div>${workflow()}</section>${content}</main></section></div><div class="toast" role="status" aria-live="polite"></div>`;
     app.querySelectorAll(".side-nav a,.help-box a").forEach((link) => link.addEventListener("click", (event) => {
       const target = document.querySelector(link.getAttribute("href"));
       if (target) { event.preventDefault(); target.scrollIntoView({ behavior: "smooth", block: "start" }); }
     }));
-    document.getElementById("sign-out").addEventListener("click", () => {
-      sessionStorage.removeItem("portal_access_token");
-      location.href = `login/${role}/`;
+    document.getElementById("sign-out").addEventListener("click", async () => {
+      try {
+        await api("/api/auth/logout", { method: "POST" });
+        location.replace("/login");
+      } catch {
+        toast("Could not sign out. Try again.");
+      }
     });
   }
+
 
   function toast(message) {
     const node = document.querySelector(".toast");
@@ -112,7 +85,7 @@
     ]);
     const requestRows = requests.map(requestCard).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
     shell({ ...user, name: profile.name, program: profile.program, greeting: `Good morning, ${profile.name.split(" ")[0]}.` },
-      `<div class="stats-grid">${stat("ENROLLMENT", profile.enrollment_status, profile.program, "✓")}${stat("REQUESTS IN PROGRESS", requests.filter((r) => !["CLAIMED", "REJECTED"].includes(r.status)).length, "Follow review status below", "◷")}${stat("ACTIVE CLEARANCE FLAGS", options.holds.length, options.holds.length ? "Undertaking required for requests" : "No outstanding prerequisites", "!")}</div><div class="content-grid request-content"><div><section class="panel" id="request-form-panel"><div class="panel-heading"><div><h2>Start a document request</h2><p class="panel-subtitle">Choose documents, attach payment proof and submit your OR number.</p></div><span class="badge">STAGE 2–3</span></div>${options.holds.length ? `<div class="notice alert-notice"><strong>Clearance check</strong><span>${options.holds.map(esc).join(" · ")}</span><details><summary>Review digital undertaking</summary><p>${esc(options.undertakingText)}</p></details><label class="undertaking-check"><input id="undertaking-signed" type="checkbox"><span>I have read and agree to the digital undertaking.</span></label></div>` : `<div class="notice">Your prerequisite check is clear. Select the documents you need.</div>`}<form id="request-form"><fieldset class="document-options"><legend>Available documents</legend>${options.documents.map(doc => `<div class="document-option"><input type="checkbox" name="documentIds" value="${esc(doc.id)}" data-fee="${doc.fee}"><span><strong>${esc(doc.name)}</strong><small>${esc(doc.prerequisite)}</small><em>${money(doc.fee)} per paper</em></span><label class="quantity-control"><span>Paper count (max 10)</span><input type="number" name="quantity-${esc(doc.id)}" min="1" max="10" value="1" disabled></label></div>`).join("")}</fieldset><div class="paper-count"><span>Total papers (maximum 10 per request)</span><strong id="selected-paper-count">0 / 10</strong></div><div class="request-total"><span>Request total</span><strong id="request-total">${money(0)}</strong></div><div class="form-grid"><label class="form-field"><span>Official Receipt (OR) number</span><input name="orNumber" required placeholder="Enter the payment receipt reference"></label><label class="form-field"><span>Payment screenshot</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><small>PNG, JPG, or WebP · up to 2 MB</small></label></div><p class="form-error" id="request-error" role="alert"></p><button class="button-small" type="submit">Submit request for payment review &nbsp; →</button></form></section></div><div><section class="panel profile-panel"><div class="panel-heading"><h2>Student profile</h2><span class="badge">${esc(profile.enrollment_status.toUpperCase())}</span></div><div class="profile-row"><span class="profile-avatar">${esc(profile.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><div><strong>${esc(profile.name)}</strong><p>${esc(profile.program)}</p></div></div><div class="detail-grid"><div><div class="detail-label">STUDENT ID</div><div class="detail-value">${esc(profile.student_id)}</div></div><div><div class="detail-label">UNITS</div><div class="detail-value">${profile.units}</div></div></div></section><section class="panel" id="student-payment"><div class="panel-heading"><h2>Pay by QR</h2><span class="badge pending">INSTA PAY</span></div><p class="panel-copy">Scan the school payment QR with your banking app. Confirm the recipient before sending, then attach your receipt and OR number to a document request.</p><figure class="payment-qr"><img src="assets/payment-qr.jpg" alt="School InstaPay payment QR code"><figcaption>Transfer fees may apply. Confirm the displayed recipient before paying.</figcaption></figure><p class="small-muted">Keep your receipt for upload with your document request.</p></section><section class="panel"><div class="panel-heading"><h2>Payment &amp; OR review</h2><span class="badge pending">WAIT STATE</span></div><p class="panel-copy">After submission, the cashier reviews your receipt and OR reference. The registrar then checks your request and clearance before approving QR generation.</p><div class="mini-flow"><span>Upload proof</span><b>→</b><span>Cashier review</span><b>→</b><span>Registrar decision</span></div></section></div></div><section id="my-requests" class="panel requests-panel"><div class="panel-heading"><div><h2>My document requests</h2><p class="panel-subtitle">Rejection notices include what to correct. Approved request QR codes stay valid until they are claimed.</p></div><button class="subtle-button" id="refresh-requests">Refresh status</button></div><div id="request-list" class="request-list">${requestRows}</div></section>`, "request-form-panel");
+      `<div class="stats-grid">${stat("ENROLLMENT", profile.enrollment_status, profile.program, "✓")}${stat("REQUESTS IN PROGRESS", requests.filter((r) => !["CLAIMED", "REJECTED"].includes(r.status)).length, "Follow review status below", "◷")}${stat("ACTIVE CLEARANCE FLAGS", options.holds.length, options.holds.length ? "Undertaking required for requests" : "No outstanding prerequisites", "!")}</div><div class="content-grid request-content"><div><section class="panel" id="request-form-panel"><div class="panel-heading"><div><h2>Start a document request</h2><p class="panel-subtitle">Choose documents, attach payment proof and submit your OR number.</p></div><span class="badge">STAGE 2–3</span></div>${options.holds.length ? `<div class="notice alert-notice"><strong>Clearance check</strong><span>${options.holds.map(esc).join(" · ")}</span><details><summary>Review digital undertaking</summary><p>${esc(options.undertakingText)}</p></details><label class="undertaking-check"><input id="undertaking-signed" type="checkbox"><span>I have read and agree to the digital undertaking.</span></label></div>` : `<div class="notice">Your prerequisite check is clear. Select the documents you need.</div>`}<form id="request-form"><fieldset class="document-options"><legend>Available documents</legend>${options.documents.map(doc => `<div class="document-option"><input type="checkbox" name="documentIds" value="${esc(doc.id)}" data-fee="${doc.fee}"><span><strong>${esc(doc.name)}</strong><small>${esc(doc.prerequisite)}</small><em>${money(doc.fee)} per paper</em></span><label class="quantity-control"><span>Paper count (max 10)</span><input type="number" name="quantity-${esc(doc.id)}" min="1" max="10" value="1" disabled></label></div>`).join("")}</fieldset><div class="paper-count"><span>Total papers (maximum 10 per request)</span><strong id="selected-paper-count">0 / 10</strong></div><div class="request-total"><span>Request total</span><strong id="request-total">${money(0)}</strong></div><div class="form-grid"><label class="form-field"><span>Official Receipt (OR) number</span><input name="orNumber" required placeholder="Enter the payment receipt reference"></label><label class="form-field"><span>Payment screenshot</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><small>PNG, JPG, or WebP · up to 2 MB</small></label></div><p class="form-error" id="request-error" role="alert"></p><button class="button-small" type="submit">Submit request for payment review &nbsp; →</button></form></section></div><div><section class="panel profile-panel"><div class="panel-heading"><h2>Student profile</h2><span class="badge">${esc(profile.enrollment_status.toUpperCase())}</span></div><div class="profile-row"><span class="profile-avatar">${esc(profile.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><div><strong>${esc(profile.name)}</strong><p>${esc(profile.program)}</p></div></div><div class="detail-grid"><div><div class="detail-label">STUDENT ID</div><div class="detail-value">${esc(profile.student_id)}</div></div><div><div class="detail-label">UNITS</div><div class="detail-value">${profile.units}</div></div></div></section><section class="panel" id="student-payment"><div class="panel-heading"><h2>Pay by QR</h2><span class="badge pending">INSTA PAY</span></div><p class="panel-copy">Scan the school payment QR with your banking app. Confirm the recipient before sending, then attach your receipt and OR number to a document request.</p><figure class="payment-qr"><img src="/assets/payment-qr.jpg" alt="School InstaPay payment QR code"><figcaption>Transfer fees may apply. Confirm the displayed recipient before paying.</figcaption></figure><p class="small-muted">Keep your receipt for upload with your document request.</p></section><section class="panel"><div class="panel-heading"><h2>Payment &amp; OR review</h2><span class="badge pending">WAIT STATE</span></div><p class="panel-copy">After submission, the cashier reviews your receipt and OR reference. The registrar then checks your request and clearance before approving QR generation.</p><div class="mini-flow"><span>Upload proof</span><b>→</b><span>Cashier review</span><b>→</b><span>Registrar decision</span></div></section></div></div><section id="my-requests" class="panel requests-panel"><div class="panel-heading"><div><h2>My document requests</h2><p class="panel-subtitle">Rejection notices include what to correct. Approved request QR codes stay valid until they are claimed.</p></div><button class="subtle-button" id="refresh-requests">Refresh status</button></div><div id="request-list" class="request-list">${requestRows}</div></section>`, "request-form-panel");
     document.querySelectorAll("input[name=documentIds]").forEach((input) => input.addEventListener("change", () => {
       const quantity = input.closest(".document-option").querySelector('input[type="number"]');
       quantity.disabled = !input.checked;
@@ -413,25 +386,22 @@
   }
 
   async function showError(error) {
-    app.innerHTML = `<main class="error-screen"><div class="error-card"><span class="brand-mark">UA</span><h1>We couldn't open your workspace.</h1><p>${esc(error.message)}</p><a class="button-small" href="login/${role}/">Return to sign in</a></div></main>`;
+    app.innerHTML = `<main class="error-screen"><div class="error-card"><span class="brand-mark">UA</span><h1>We couldn't open your workspace.</h1><p>${esc(error.message)}</p><a class="button-small" href="/login">Return to sign in</a></div></main>`;
   }
 
   async function openDashboard() {
-    if (!token()) return loginView("Sign in to continue to your dashboard.");
     try {
       const user = await api("/api/session/me");
-      if (user.role !== role) throw new Error("This session belongs to a different portal role. Please sign in again.");
+      if (user.role !== role) return location.replace(user.redirect);
       if (role === "student") await studentDashboard(user);
       else if (role === "cashier") await cashierDashboard(user);
       else await registrarDashboard(user);
     } catch (error) {
-      if ([401, 403].includes(error.status)) sessionStorage.removeItem("portal_access_token");
+      if (error.status === 401) return location.replace("/login");
       await showError(error);
     }
   }
 
   window.addEventListener("pagehide", stopScanner);
-  if (!["student", "cashier", "registrar"].includes(role)) location.replace("index.html");
-  else if (location.pathname.toLowerCase().includes("/login/")) loginView();
-  else openDashboard();
+  openDashboard();
 })();

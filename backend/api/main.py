@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from cryptography.exceptions import InvalidTag
-from fastapi import Depends, FastAPI, Header, HTTPException
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Cookie, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -34,6 +35,7 @@ except ImportError:  # PostgreSQL is only needed by hosted deployments.
     dict_row = None
 
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
 ON_VERCEL = any(os.environ.get(name) for name in ("VERCEL", "VERCEL_ENV", "VERCEL_URL"))
 RUNTIME_DIR = Path("/tmp/docsecure") if ON_VERCEL else ROOT
 DATABASE = Path(os.environ.get("PORTAL_DATABASE", RUNTIME_DIR / "portal_demo.sqlite3"))
@@ -46,11 +48,18 @@ if ON_VERCEL and not USE_POSTGRES:
 if USE_POSTGRES and psycopg is None:
     raise RuntimeError("Install psycopg to connect to the configured Postgres database")
 APP_ENV = os.environ.get("APP_ENV", "development").lower()
-SESSION_SECRET = os.environ.get("PORTAL_SESSION_SECRET", "")
+SESSION_SECRET = os.environ.get("JWT_SECRET") or os.environ.get("PORTAL_SESSION_SECRET", "")
 if (APP_ENV == "production" or ON_VERCEL) and len(SESSION_SECRET) < 32:
-    raise RuntimeError("Set PORTAL_SESSION_SECRET to a random secret of at least 32 characters")
+    raise RuntimeError("Set JWT_SECRET to a random secret of at least 32 characters")
 if len(SESSION_SECRET) < 32:
     SESSION_SECRET = secrets.token_urlsafe(48)
+
+PRODUCTION = APP_ENV == "production" or ON_VERCEL
+PORTALS = {"student": "/student-dashboard", "cashier": "/cashier-portal", "registrar": "/registrar-portal"}
+PROGRAMS = {"BSIT", "BSCS", "BSBA", "BSED", "BSN"}
+YEAR_LEVELS = {"1st Year", "2nd Year", "3rd Year", "4th Year", "Alumni"}
+SESSION_COOKIE = "docsecure_session"
+SESSION_SECONDS = 1800
 
 DEMO_KEY = base64.b64encode(hashlib.sha256(b"DOC-SECURE local demo AES key only").digest()).decode("ascii")
 if (APP_ENV == "production" or ON_VERCEL) and not os.environ.get("PORTAL_AES256_KEY_B64"):
@@ -70,6 +79,7 @@ DEMO_USERS = [
     {"role": "cashier", "identifier": "EMP-00421", "password": "CashierDemo!2026", "name": "Jordan Reyes", "pin": "4821", "token": None},
     {"role": "registrar", "identifier": "REG-00158", "password": "RegistrarDemo!2026", "name": "Alex Morgan", "pin": None, "token": "REG-UA-7319"},
 ]
+DEMO_IDENTIFIERS = {user["identifier"] for user in DEMO_USERS}
 DOCUMENTS = {
     "GRADES": {"id": "GRADES", "name": "Copy of Grades", "fee": 150.0, "prerequisite": "Active student record"},
     "TOR": {"id": "TOR", "name": "Transcript of Records", "fee": 500.0, "prerequisite": "Library and financial clearance"},
@@ -154,11 +164,8 @@ def init_database() -> None:
     UPLOADS.mkdir(parents=True, exist_ok=True)
     if USE_POSTGRES:
         with database() as connection:
+            connection.connection.execute((ROOT / "schema.sql").read_text(encoding="utf-8"))
             statements = [
-                """CREATE TABLE IF NOT EXISTS users (
-                    identifier TEXT PRIMARY KEY, role TEXT NOT NULL, name TEXT NOT NULL,
-                    password_salt BYTEA NOT NULL, password_digest BYTEA NOT NULL,
-                    pin_digest BYTEA, token_digest BYTEA)""",
                 """CREATE TABLE IF NOT EXISTS students (
                     student_id TEXT PRIMARY KEY, name TEXT NOT NULL, program TEXT NOT NULL,
                     email TEXT NOT NULL, enrollment_status TEXT NOT NULL,
@@ -203,19 +210,6 @@ def init_database() -> None:
                   CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION docsecure_audit_log_immutable();
                 END IF;
                 END $$""")
-            for user in DEMO_USERS:
-                salt, digest = password_hash(user["password"])
-                pin_digest = hashlib.sha256(user["pin"].encode()).digest() if user["pin"] else None
-                token_digest = hashlib.sha256(user["token"].encode()).digest() if user["token"] else None
-                connection.execute(
-                    "INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (identifier) DO NOTHING",
-                    (user["identifier"], user["role"], user["name"], salt, digest, pin_digest, token_digest),
-                )
-            for student, holds in ((SAMPLE_STUDENT, ["Library clearance pending"]), (SECOND_SAMPLE_STUDENT, [])):
-                connection.execute(
-                    "INSERT INTO students (student_id, name, program, email, enrollment_status, balance_cents, units, holds_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (student_id) DO NOTHING",
-                    (*student.values(), json.dumps(holds)),
-                )
         return
     with database() as connection:
         connection.executescript(
@@ -278,6 +272,12 @@ def init_database() -> None:
         ):
             if name not in request_columns:
                 connection.execute(f"ALTER TABLE document_requests ADD COLUMN {name} {declaration}")
+        user_columns = {row["name"] for row in connection.execute("PRAGMA table_info(users)")}
+        for column in ("course", "year_level", "created_at"):
+            if column not in user_columns:
+                connection.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT")
+        if PRODUCTION:
+            return
         for user in DEMO_USERS:
             if connection.execute("SELECT 1 FROM users WHERE identifier = ?", (user["identifier"],)).fetchone():
                 continue
@@ -285,7 +285,7 @@ def init_database() -> None:
             pin_digest = hashlib.sha256(user["pin"].encode()).digest() if user["pin"] else None
             token_digest = hashlib.sha256(user["token"].encode()).digest() if user["token"] else None
             connection.execute(
-                "INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (identifier, role, name, password_salt, password_digest, pin_digest, token_digest) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (user["identifier"], user["role"], user["name"], salt, digest, pin_digest, token_digest),
             )
         connection.execute(
@@ -305,20 +305,27 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def session_user(authorization: str | None = Header(default=None)) -> dict[str, str]:
-    if not authorization or not authorization.startswith("Bearer "):
+def session_user(session: str | None = Cookie(default=None, alias=SESSION_COOKIE)) -> dict[str, str]:
+    if not session:
         raise HTTPException(status_code=401, detail="Sign in to continue.")
     try:
-        body, signature = authorization[7:].split(".", 1)
+        body, signature = session.split(".", 1)
         expected = b64url(hmac.new(SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
         if not hmac.compare_digest(signature, expected):
             raise ValueError("Invalid session signature")
         payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if int(payload["exp"]) < int(time.time()):
+        if int(payload["exp"]) <= int(time.time()):
             raise ValueError("Session expired")
-        return {"identifier": str(payload["sub"]), "role": str(payload["role"])}
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=401, detail="Your session is invalid or expired. Please sign in again.") from exc
+        identifier, role = str(payload["sub"]), str(payload["role"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=401, detail="Your session is invalid or expired.") from exc
+    with database() as connection:
+        row = connection.execute(
+            "SELECT name, role FROM users WHERE identifier=?", (identifier,)
+        ).fetchone()
+    if not row or row["role"] != role or role not in PORTALS or (PRODUCTION and identifier in DEMO_IDENTIFIERS):
+        raise HTTPException(status_code=401, detail="This account is no longer active.")
+    return {"identifier": identifier, "role": role, "name": row["name"]}
 
 
 def require_role(*roles: str):
@@ -330,7 +337,7 @@ def require_role(*roles: str):
 
 
 def sign_session(identifier: str, role: str) -> str:
-    payload = {"sub": identifier, "role": role, "exp": int(time.time()) + 1800}
+    payload = {"sub": identifier, "role": role, "exp": int(time.time()) + SESSION_SECONDS}
     body = b64url(json.dumps(payload, separators=(",", ":")).encode())
     signature = b64url(hmac.new(SESSION_SECRET.encode(), body.encode(), hashlib.sha256).digest())
     return f"{body}.{signature}"
@@ -339,8 +346,15 @@ def sign_session(identifier: str, role: str) -> str:
 class LoginRequest(BaseModel):
     identifier: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
-    terminalPin: str | None = Field(default=None, max_length=20)
-    securityToken: str | None = Field(default=None, max_length=80)
+
+
+class RegistrationRequest(LoginRequest):
+    identifier: str = Field(pattern=r"^[0-9]{4}-[0-9]{5}$")
+    name: str = Field(min_length=1, max_length=120)
+    course: str = Field(max_length=12)
+    yearLevel: str = Field(max_length=20)
+    password: str = Field(min_length=8, max_length=200)
+    confirmPassword: str = Field(max_length=200)
 
 
 class ProofFields(BaseModel):
@@ -526,31 +540,73 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "DOC-SECURE Document Request API"}
 
 
-@app.post("/api/auth/{role}")
-def authenticate(role: str, body: LoginRequest) -> dict[str, Any]:
-    if role not in {"student", "cashier", "registrar"}:
-        raise HTTPException(status_code=404, detail="Unknown portal role.")
+def signed_in(response: Response, identifier: str, role: str) -> dict[str, str]:
+    response.set_cookie(
+        SESSION_COOKIE, sign_session(identifier, role), max_age=SESSION_SECONDS,
+        httponly=True, secure=PRODUCTION, samesite="lax", path="/",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"role": role, "redirect": PORTALS[role]}
+
+
+@app.post("/api/auth/login")
+def authenticate(body: LoginRequest, response: Response) -> dict[str, str]:
+    identifier = body.identifier.strip()
     with database() as connection:
-        row = connection.execute("SELECT * FROM users WHERE identifier=? AND role=?", (body.identifier, role)).fetchone()
-    if not row:
-        raise HTTPException(status_code=401, detail="The ID or password is incorrect.")
-    candidate = hashlib.scrypt(body.password.encode(), salt=row["password_salt"], n=2**14, r=8, p=1, dklen=32)
-    if not hmac.compare_digest(candidate, row["password_digest"]):
-        raise HTTPException(status_code=401, detail="The ID or password is incorrect.")
-    if role == "cashier" and not hmac.compare_digest(hashlib.sha256((body.terminalPin or "").encode()).digest(), row["pin_digest"] or b""):
-        raise HTTPException(status_code=401, detail="The terminal PIN is incorrect.")
-    if role == "registrar" and not hmac.compare_digest(hashlib.sha256((body.securityToken or "").encode()).digest(), row["token_digest"] or b""):
-        raise HTTPException(status_code=401, detail="The security token is incorrect.")
-    return {"access_token": sign_session(row["identifier"], role), "token_type": "bearer", "expires_in": 1800, "redirect": f"{role}.html"}
+        row = connection.execute(
+            "SELECT role, password_salt, password_digest, pin_digest, token_digest FROM users WHERE identifier=?",
+            (identifier,),
+        ).fetchone()
+    _, candidate = password_hash(body.password, row["password_salt"] if row else bytes(16))
+    if (
+        not row or not hmac.compare_digest(candidate, row["password_digest"])
+        or row["role"] not in PORTALS
+        or (PRODUCTION and (identifier in DEMO_IDENTIFIERS or row["pin_digest"] or row["token_digest"]))
+    ):
+        raise HTTPException(status_code=401, detail="The student number, username, or password is incorrect.")
+    return signed_in(response, identifier, row["role"])
+
+
+@app.post("/api/auth/register", status_code=201)
+def register_student(body: RegistrationRequest, response: Response) -> dict[str, str]:
+    name = " ".join(body.name.split())
+    if not name or body.course not in PROGRAMS or body.yearLevel not in YEAR_LEVELS:
+        raise HTTPException(status_code=422, detail="Enter your name and select a valid program and year level.")
+    if body.password != body.confirmPassword:
+        raise HTTPException(status_code=422, detail="The passwords must match.")
+    if body.identifier in DEMO_IDENTIFIERS:
+        raise HTTPException(status_code=409, detail="That student number is already in use.")
+    salt, digest = password_hash(body.password)
+    try:
+        with database() as connection:
+            connection.execute(
+                """INSERT INTO users
+                (identifier, role, name, password_salt, password_digest, course, year_level, created_at)
+                VALUES (?, 'student', ?, ?, ?, ?, ?, ?)""",
+                (body.identifier, name, salt, digest, body.course, body.yearLevel, now_iso()),
+            )
+            connection.execute(
+                """INSERT INTO students
+                (student_id, name, program, email, enrollment_status, balance_cents, units)
+                VALUES (?, ?, ?, '', 'Self-registered', 0, 0)""",
+                (body.identifier, name, f"{body.course} · {body.yearLevel}"),
+            )
+    except INTEGRITY_ERRORS as exc:
+        raise HTTPException(status_code=409, detail="That student number is already in use.") from exc
+    return signed_in(response, body.identifier, "student")
+
+
+@app.post("/api/auth/logout", status_code=204, response_class=Response)
+def sign_out() -> Response:
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, secure=PRODUCTION, samesite="lax")
+    return response
 
 
 @app.get("/api/session/me")
-def current_session(user: dict[str, str] = Depends(session_user)) -> dict[str, str]:
-    with database() as connection:
-        row = connection.execute("SELECT name FROM users WHERE identifier=? AND role=?", (user["identifier"], user["role"])).fetchone()
-    if not row:
-        raise HTTPException(status_code=401, detail="This account is no longer active.")
-    return {**user, "name": row["name"]}
+def current_session(response: Response, user: dict[str, str] = Depends(session_user)) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    return {**user, "redirect": PORTALS[user["role"]]}
 
 
 @app.get("/api/students/me")

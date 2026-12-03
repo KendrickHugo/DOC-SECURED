@@ -139,3 +139,120 @@ body{font-size:16px;-webkit-font-smoothing:auto}
   .login-aside-copy h1{font-size:38px}.login-aside-foot{font-size:12px}.login-card-wrap{padding:28px 20px}
   .workflow-ribbon small{font-size:11px}.workflow-ribbon{grid-template-columns:repeat(4,1fr)}
 }
+
+/* University of the Assumption brand colors and the unified account screens. */
+:root {
+  --ua-blue: #002366;
+  --ua-red: #ce2029;
+  --ua-yellow: #ffd700;
+  --ink: #12213f;
+}
+
+.auth-layout {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  background: #f1f5fc;
+  font-family: system-ui, sans-serif;
+}
+
+.auth-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 100%;
+  padding: clamp(32px, 6vw, 92px);
+  color: white;
+  background: linear-gradient(155deg, #002366 45%, #0c4086);
+  border-bottom: 6px solid var(--ua-yellow);
+}
+
+.auth-monogram {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--ua-yellow);
+  border-radius: 50%;
+  color: var(--ua-yellow);
+  font: bold 24px Cambria, Georgia, serif;
+}
+
+.auth-university {
+  max-width: 260px;
+  font: 24px/1.15 Cambria, Georgia, serif;
+}
+
+.auth-intro { margin-block: auto; padding-block: 40px; }
+.auth-intro h1 {
+  max-width: 570px;
+  margin: 0 0 20px;
+  font: 500 clamp(42px, 5.4vw, 82px)/.99 Cambria, Georgia, serif;
+  letter-spacing: -.035em;
+}
+.auth-intro p { max-width: 370px; color: #dce7fc; line-height: 1.65; }
+.auth-location { margin: 0; color: #dce7fc; font-size: 14px; }
+
+.auth-content { display: grid; place-items: center; padding: clamp(22px, 5vw, 72px); }
+.auth-form-card {
+  width: min(100%, 490px);
+  padding: clamp(24px, 4vw, 42px);
+  background: white;
+  border: 1px solid #dbe4f1;
+  border-radius: 14px;
+  box-shadow: 0 18px 50px #00236612;
+}
+.auth-form-card h2 { margin: 0; color: var(--ua-blue); font: 600 36px/1.08 Cambria, Georgia, serif; }
+.auth-form-card p { color: #435371; line-height: 1.5; }
+.auth-form-card .auth-product {
+  margin: 0 0 12px;
+  color: var(--ua-blue);
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .14em;
+}
+.auth-form-card form { display: grid; gap: 14px; margin-top: 22px; }
+.auth-form-card label { display: grid; gap: 5px; font-size: 14px; font-weight: 650; }
+.auth-form-card small { font-weight: 400; color: #435371; }
+.auth-form-card input, .auth-form-card select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  background: white;
+  color: var(--ink);
+  border: 1px solid #aab8d2;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: 400;
+}
+.auth-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.auth-submit {
+  min-height: 46px;
+  background: var(--ua-blue);
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.auth-submit:hover { background: #123e85; }
+.auth-submit:disabled { opacity: .65; cursor: wait; }
+.auth-form-card :focus-visible { outline: 3px solid #4472bb; outline-offset: 2px; }
+.auth-form-card .auth-error { color: #a31720; margin: 0; font-size: 14px; }
+.auth-error:empty { display: none; }
+.auth-switch { margin: 18px 0 0; font-size: 14px; }
+.auth-switch a { color: var(--ua-blue); text-decoration: underline; font-weight: 700; }
+.sidebar .side-label, .sidebar .side-nav a span { color: #cedcfa; }
+.sidebar .side-nav a:hover, .sidebar .side-nav a.active { background: #204583; }
+
+@media (max-width: 720px) {
+  .auth-layout { grid-template-columns: 1fr; }
+  .auth-brand { padding: 26px; }
+  .auth-university { max-width: none; font-size: 20px; }
+  .auth-intro { padding-block: 16px; }
+  .auth-intro h1 { font-size: 38px; margin-bottom: 10px; }
+  .auth-intro p { margin-bottom: 0; }
+  .auth-location { display: none; }
+}

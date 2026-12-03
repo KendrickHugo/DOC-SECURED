@@ -16,6 +16,25 @@ const types = {
 };
 
 http.createServer((request, response) => {
+  if (request.url.startsWith("/api/")) {
+    const upstream = http.request({
+      hostname: "127.0.0.1",
+      port: 8001,
+      path: request.url,
+      method: request.method,
+      headers: request.headers
+    }, (result) => {
+      response.writeHead(result.statusCode, result.headers);
+      result.pipe(response);
+    });
+    upstream.on("error", () => {
+      response.writeHead(502, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ detail: "The document services API is unavailable." }));
+    });
+    request.pipe(upstream);
+    return;
+  }
+
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, { Allow: "GET, HEAD" }).end("Method not allowed");
     return;

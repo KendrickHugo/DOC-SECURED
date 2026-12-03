@@ -7,11 +7,12 @@ An encrypted QR document-request system for the University of the Assumption. Th
 ```text
 frontend/
   index.html                 Portal entry page
-  login/                     Separate student, cashier, registrar sign-in routes
-  student.html               Student request and status dashboard
-  cashier.html               Receipt and OR review dashboard
-  registrar.html             Request decision, QR scan, claim, audit dashboard
-  js/app.js                  Role routing and workflow UI
+  login/ and register/       Unified sign-in and student registration
+  student-dashboard/        Student request and status dashboard
+  cashier-portal/            Receipt and OR review dashboard
+  registrar-portal/          Request decision, QR scan, claim, audit dashboard
+  js/auth.js                 Account forms and sign-in routing
+  js/app.js                  Dashboard navigation and workflow UI
   js/crypto.js               Browser AES-256-GCM envelope helper
   styles.css                 Shared responsive design system
 scripts/serve-frontend.cjs  Local static frontend server
@@ -19,6 +20,8 @@ backend/
   api/main.py                FastAPI auth, request, review and fulfillment routes
   api/crypto_bridge.py       Python AES-256-GCM envelope helper
   java/.../CryptoService.java Java AES-256-GCM service example
+  schema.sql                 Postgres account setup and migration
+  seed_staff.py              Cashier and registrar provisioning
   requirements.txt           Python dependencies
   start.ps1                  Local backend launcher
 ```
@@ -40,24 +43,24 @@ Set-Location .\backend
 .\start.ps1
 ```
 
-Open `http://localhost:8080`. The API listens on `http://localhost:8001`. `uv` downloads the packages listed in `backend/requirements.txt` on first start. QR camera access requires localhost or HTTPS; the QR renderer and camera scanner load from public CDNs.
+Open `http://localhost:8080`. The frontend forwards same-origin API requests to `http://127.0.0.1:8001`. `uv` downloads the packages listed in `backend/requirements.txt` on first start. QR camera access requires localhost or HTTPS; the QR renderer and camera scanner load from public CDNs.
 
 ## Demo accounts
 
 The local backend seeds these sample identities into its SQLite database on first start:
 
-| Role | ID | Password | Extra credential |
-|---|---|---|---|
-| Student | `2024-01842` | `StudentDemo!2026` | — |
-| Student | `2024-01843` | `StudentDemo!2026` | — |
-| Cashier | `EMP-00421` | `CashierDemo!2026` | Terminal PIN: `4821` |
-| Registrar | `REG-00158` | `RegistrarDemo!2026` | Security token: `REG-UA-7319` |
+| Role | ID | Password |
+|---|---|---|
+| Student | `2024-01842` | `StudentDemo!2026` |
+| Student | `2024-01843` | `StudentDemo!2026` |
+| Cashier | `EMP-00421` | `CashierDemo!2026` |
+| Registrar | `REG-00158` | `RegistrarDemo!2026` |
 
 These are public demo credentials, not real UA accounts. Passwords are stored as salted scrypt hashes. Do not reuse them or expose the demo backend as a production login service.
 
 ## Seven-stage document workflow
 
-1. **Authentication:** separate student, cashier, and registrar sign-ins with role checks.
+1. **Authentication:** one sign-in routes students, cashiers, and registrars to their dashboards. FastAPI checks the account role on each protected request.
 2. **Checklist:** students choose Copy of Grades, Transcript of Records, and/or Certificate of Enrollment. Clearance flags trigger a digital undertaking before submission.
 3. **Payment:** students upload a PNG/JPEG/WebP payment screenshot and enter the Official Receipt (OR) reference. Requests wait in the cashier review queue.
 4. **Verification and decision:** cashiers verify proof and OR details; registrars inspect the request and approve or reject it with a reason.
@@ -68,10 +71,25 @@ These are public demo credentials, not real UA accounts. Passwords are stored as
 The document fees currently displayed are sample values for the demo, not official UA rates.
 Students can select paper quantities for each document, up to 10 papers total per request. The displayed sample fee is charged per paper and the total updates as quantities change.
 
-## Cryptography and deployment notes
+## Deploy on Vercel with Neon
 
-For a combined Vercel deployment, set the Vercel project's Framework Preset to **Services**. The root `vercel.json` routes `/api/*` to the FastAPI backend service and all other paths to the static frontend service. The frontend uses same-origin `/api/...` requests on Vercel and keeps `http://localhost:8001` as its local development default. Vercel uses Neon Postgres for durable requests, audit entries, and receipt images; connect the Neon database and set `DATABASE_URL`, `APP_ENV=production`, `PORTAL_SESSION_SECRET`, and `PORTAL_AES256_KEY_B64` in the Production environment before deploying backend changes. Local development continues to use SQLite.
+Use the **Services** framework preset with the existing root Vercel configuration. The static frontend and FastAPI use the same browser origin. Set the runtime variables below in Vercel. For local database setup, copy the backend .env.example to backend/.env and fill in the values, or set them in the shell. Environment variables already set in the shell take precedence.
 
-The Web Crypto, Python, and Java helpers use AES-256-GCM, a fresh 12-byte IV, a 128-bit tag, and authenticated additional data. The API keeps the key server-side and issues the QR envelope; the browser never receives a shared production key. The default local key and generated session secret are development-only. Production startup requires `APP_ENV=production`, `PORTAL_AES256_KEY_B64`, and a `PORTAL_SESSION_SECRET` of at least 32 characters.
+| Variable | Value |
+|---|---|
+| DATABASE_URL | Neon Postgres connection string |
+| JWT_SECRET | Random session signing secret of at least 32 characters. An existing PORTAL_SESSION_SECRET also works. |
+| PORTAL_AES256_KEY_B64 | Base64 encoding of exactly 32 random bytes for document QR encryption |
+| APP_ENV | production |
 
-This is a local demo: SQLite, sample users, file-based receipt storage, and cashier approval are not a substitute for UA identity, payment, and records systems. Use HTTPS, secret management, rate limiting, secure server-side sessions, access-controlled object storage, database backups, and a payment provider integration before production. GitHub stores this source code; GitHub Pages cannot run the Python API. A hosted deployment needs a separate backend host and a configured frontend API URL/CORS allowlist.
+From the backend directory, apply the account schema and seed the staff accounts. The seed command uses the same schema and migrations as API startup. Set CASHIER_PASSWORD and REGISTRAR_PASSWORD to distinct secrets of 16–200 characters in backend/.env or the shell.
+
+```powershell
+uv run --with-requirements requirements.txt python seed_staff.py
+```
+
+The staff accounts sign in as cashier and registrar. The seeder preserves existing passwords. Staff password variables are needed only by the seed command and can stay out of the Vercel runtime environment.
+
+Self-registration creates a student-only account and a self-reported profile. It cannot claim an existing profile by entering its student number. Verify student identities through a university-controlled process before connecting this deployment to official student records. New Postgres databases start without the local demo identities, and production blocks sign-in for demo identifiers carried over from older deployments.
+
+The API issues a signed, 30-minute HttpOnly session cookie with Secure enabled in production. The browser checks that session before displaying a role workspace, and the backend separately enforces role and ownership checks for the underlying data. The existing AES-256-GCM document QR workflow keeps its encryption key server-side.

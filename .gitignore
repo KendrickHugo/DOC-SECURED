@@ -6,3 +6,8 @@ portal_demo.sqlite3-wal
 __pycache__/
 *.py[cod]
 private_uploads/
+
+# Local database and account secrets
+.env
+.env.*
+!.env.example
