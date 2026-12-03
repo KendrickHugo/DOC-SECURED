@@ -2,7 +2,6 @@
   const path = location.pathname.replace(/\/$/, "");
   const panel = document.getElementById("auth-content");
   const registering = path === "/register";
-  const programs = ["BSIT", "BSCS", "BSBA", "BSED", "BSN"];
   const years = ["1st Year", "2nd Year", "3rd Year", "4th Year", "Alumni"];
 
   if (!registering && path !== "/login") {
@@ -13,10 +12,10 @@
   const options = (values) => values.map((value) => '<option>' + value + '</option>').join("");
   const registrationFields = registering ?
     '<label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>' +
-    '<div class="auth-fields"><label>Course / program<select name="course" required>' +
-    '<option value="">Select program</option>' + options(programs) + '</select></label>' +
+    '<label>Course / program<select name="course" required disabled>' +
+    '<option value="">Loading programs…</option></select></label>' +
     '<label>Year level<select name="yearLevel" required><option value="">Select year</option>' +
-    options(years) + '</select></label></div>' : "";
+    options(years) + '</select></label>' : "";
 
   function passwordField(name, label, newPassword) {
     const hint = newPassword && name === "password" ? '<small>At least 8 characters</small>' : "";
@@ -61,6 +60,36 @@
     });
   }
   const error = form.querySelector(".auth-error");
+  if (registering) {
+    const course = form.elements.course;
+    button.disabled = true;
+    fetch("/api/auth/programs", { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("Could not load programs.");
+        return response.json();
+      })
+      .then((groups) => {
+        course.options[0].textContent = "Select your program";
+        for (const [school, programs] of Object.entries(groups)) {
+          const group = document.createElement("optgroup");
+          group.label = school;
+          for (const program of programs) {
+            const option = document.createElement("option");
+            option.value = program;
+            option.textContent = program;
+            group.append(option);
+          }
+          course.append(group);
+        }
+        course.disabled = false;
+        button.disabled = false;
+      })
+      .catch(() => {
+        course.options[0].textContent = "Programs unavailable";
+        error.textContent = "Could not load the list of programs. Reload the page to try again.";
+      });
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     error.textContent = "";

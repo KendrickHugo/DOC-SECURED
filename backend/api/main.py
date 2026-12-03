@@ -56,7 +56,22 @@ if len(SESSION_SECRET) < 32:
 
 PRODUCTION = APP_ENV == "production" or ON_VERCEL
 PORTALS = {"student": "/student-dashboard", "cashier": "/cashier-portal", "registrar": "/registrar-portal"}
-PROGRAMS = {"BSIT", "BSCS", "BSBA", "BSED", "BSN"}
+PROGRAM_GROUPS = {
+    "College of Accountancy": ("BS Accountancy", "BS Accounting Information System"),
+    "College of Engineering and Architecture": (
+        "BS Civil Engineering", "BS Computer Engineering", "BS Industrial Engineering", "BS Architecture",
+    ),
+    "College of Information Technology": ("BS Information Technology",),
+    "College of Nursing and Pharmacy": ("BS Nursing", "BS Pharmacy"),
+    "School of Arts and Sciences": (
+        "AB Communication", "BS Criminology", "BS Psychology", "Bachelor in Human Services",
+    ),
+    "School of Business": ("BSBA Marketing Management", "BSBA Operations Management"),
+    "Hospitality and Tourism": ("BS Hospitality Management", "BS Tourism Management"),
+    "School of Education": ("Bachelor of Elementary Education", "Bachelor of Secondary Education"),
+    "Library and Information Science": ("Bachelor of Library and Information Science",),
+}
+PROGRAMS = {program for programs in PROGRAM_GROUPS.values() for program in programs}
 YEAR_LEVELS = {"1st Year", "2nd Year", "3rd Year", "4th Year", "Alumni"}
 SESSION_COOKIE = "docsecure_session"
 SESSION_SECONDS = 1800
@@ -388,7 +403,7 @@ class LoginRequest(BaseModel):
 class RegistrationRequest(LoginRequest):
     identifier: str = Field(pattern=r"^[0-9]{10}$")
     name: str = Field(min_length=1, max_length=120)
-    course: str = Field(max_length=12)
+    course: str = Field(max_length=80)
     yearLevel: str = Field(max_length=20)
     password: str = Field(min_length=8, max_length=200)
     confirmPassword: str = Field(max_length=200)
@@ -605,6 +620,11 @@ def authenticate(body: LoginRequest, response: Response) -> dict[str, str]:
     ):
         raise HTTPException(status_code=401, detail="The student number, username, or password is incorrect.")
     return signed_in(response, identifier, row["role"])
+
+
+@app.get("/api/auth/programs")
+def registration_programs() -> dict[str, tuple[str, ...]]:
+    return PROGRAM_GROUPS
 
 
 @app.post("/api/auth/register", status_code=201)

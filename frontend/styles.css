@@ -219,7 +219,6 @@ body{font-size:16px;-webkit-font-smoothing:auto}
   font: inherit;
   font-weight: 400;
 }
-.auth-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .auth-submit {
   min-height: 46px;
   background: var(--ua-blue);
