@@ -61,7 +61,7 @@ These are public demo credentials, not real UA accounts. Passwords are stored as
 ## Seven-stage document workflow
 
 1. **Authentication:** one sign-in routes students, cashiers, and registrars to their dashboards. FastAPI checks the account role on each protected request.
-2. **Checklist:** students choose Copy of Grades, Transcript of Records, and/or Certificate of Enrollment. Clearance flags trigger a digital undertaking before submission.
+2. **Checklist:** students choose Copy of Grades, Transcript of Records, and/or Certificate of Enrollment. Students must accept the digital undertaking before submitting or resubmitting a request.
 3. **Payment:** students upload a PNG/JPEG/WebP payment screenshot and enter the Official Receipt (OR) reference. Requests wait in the cashier review queue.
 4. **Verification and decision:** cashiers verify proof and OR details; registrars inspect the request and approve or reject it with a reason.
 5. **Encrypted QR:** only approved requests can receive an AES-256-GCM encrypted QR containing request/document IDs, paper quantities, OR reference, undertaking state, timestamp, and a random nonce. Students can reopen and download the same QR until it is scanned or the request is claimed. Students also receive a matching one-time backup code for registrar entry if camera scanning fails.

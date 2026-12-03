@@ -83,9 +83,9 @@
     const [profile, options, requests] = await Promise.all([
       api("/api/students/me"), api("/api/students/me/document-options"), api("/api/students/me/requests")
     ]);
-    const requestRows = requests.map(requestCard).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
+    const requestRows = requests.map((request) => requestCard(request, options)).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
     shell({ ...user, name: profile.name, program: profile.program, greeting: `Good morning, ${profile.name.split(" ")[0]}.` },
-      `<div class="stats-grid">${stat("ENROLLMENT", profile.enrollment_status, profile.program, "✓")}${stat("REQUESTS IN PROGRESS", requests.filter((r) => !["CLAIMED", "REJECTED"].includes(r.status)).length, "Follow review status below", "◷")}${stat("ACTIVE CLEARANCE FLAGS", options.holds.length, options.holds.length ? "Undertaking required for requests" : "No outstanding prerequisites", "!")}</div><div class="content-grid request-content"><div><section class="panel" id="request-form-panel"><div class="panel-heading"><div><h2>Start a document request</h2><p class="panel-subtitle">Choose documents, attach payment proof and submit your OR number.</p></div><span class="badge">STAGE 2–3</span></div>${options.holds.length ? `<div class="notice alert-notice"><strong>Clearance check</strong><span>${options.holds.map(esc).join(" · ")}</span><details><summary>Review digital undertaking</summary><p>${esc(options.undertakingText)}</p></details><label class="undertaking-check"><input id="undertaking-signed" type="checkbox"><span>I have read and agree to the digital undertaking.</span></label></div>` : `<div class="notice">Your prerequisite check is clear. Select the documents you need.</div>`}<form id="request-form"><fieldset class="document-options"><legend>Available documents</legend>${options.documents.map(doc => `<div class="document-option"><input type="checkbox" name="documentIds" value="${esc(doc.id)}" data-fee="${doc.fee}"><span><strong>${esc(doc.name)}</strong><small>${esc(doc.prerequisite)}</small><em>${money(doc.fee)} per paper</em></span><label class="quantity-control"><span>Paper count (max 10)</span><input type="number" name="quantity-${esc(doc.id)}" min="1" max="10" value="1" disabled></label></div>`).join("")}</fieldset><div class="paper-count"><span>Total papers (maximum 10 per request)</span><strong id="selected-paper-count">0 / 10</strong></div><div class="request-total"><span>Request total</span><strong id="request-total">${money(0)}</strong></div><div class="form-grid"><label class="form-field"><span>Official Receipt (OR) number</span><input name="orNumber" required placeholder="Enter the payment receipt reference"></label><label class="form-field"><span>Payment screenshot</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><small>PNG, JPG, or WebP · up to 2 MB</small></label></div><p class="form-error" id="request-error" role="alert"></p><button class="button-small" type="submit">Submit request for payment review &nbsp; →</button></form></section></div><div><section class="panel profile-panel"><div class="panel-heading"><h2>Student profile</h2><span class="badge">${esc(profile.enrollment_status.toUpperCase())}</span></div><div class="profile-row"><span class="profile-avatar">${esc(profile.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><div><strong>${esc(profile.name)}</strong><p>${esc(profile.program)}</p></div></div><div class="detail-grid"><div><div class="detail-label">STUDENT ID</div><div class="detail-value">${esc(profile.student_id)}</div></div><div><div class="detail-label">UNITS</div><div class="detail-value">${profile.units}</div></div></div></section><section class="panel" id="student-payment"><div class="panel-heading"><h2>Pay by QR</h2><span class="badge pending">INSTA PAY</span></div><p class="panel-copy">Scan the school payment QR with your banking app. Confirm the recipient before sending, then attach your receipt and OR number to a document request.</p><figure class="payment-qr"><img src="/assets/payment-qr.jpg" alt="School InstaPay payment QR code"><figcaption>Transfer fees may apply. Confirm the displayed recipient before paying.</figcaption></figure><p class="small-muted">Keep your receipt for upload with your document request.</p></section><section class="panel"><div class="panel-heading"><h2>Payment &amp; OR review</h2><span class="badge pending">WAIT STATE</span></div><p class="panel-copy">After submission, the cashier reviews your receipt and OR reference. The registrar then checks your request and clearance before approving QR generation.</p><div class="mini-flow"><span>Upload proof</span><b>→</b><span>Cashier review</span><b>→</b><span>Registrar decision</span></div></section></div></div><section id="my-requests" class="panel requests-panel"><div class="panel-heading"><div><h2>My document requests</h2><p class="panel-subtitle">Rejection notices include what to correct. Open and download the same QR code until it is scanned or the request is claimed.</p></div><button class="subtle-button" id="refresh-requests">Refresh status</button></div><div id="request-list" class="request-list">${requestRows}</div></section>`, "request-form-panel");
+      `<div class="stats-grid">${stat("ENROLLMENT", profile.enrollment_status, profile.program, "✓")}${stat("REQUESTS IN PROGRESS", requests.filter((r) => !["CLAIMED", "REJECTED"].includes(r.status)).length, "Follow review status below", "◷")}${stat("ACTIVE CLEARANCE FLAGS", options.holds.length, options.holds.length ? "Undertaking required for requests" : "No outstanding prerequisites", "!")}</div><div class="content-grid request-content"><div><section class="panel" id="request-form-panel"><div class="panel-heading"><div><h2>Start a document request</h2><p class="panel-subtitle">Choose documents, attach payment proof and submit your OR number.</p></div><span class="badge">STAGE 2–3</span></div>${options.holds.length ? `<div class="notice alert-notice"><strong>Clearance check</strong><span>${options.holds.map(esc).join(" · ")}</span></div>` : `<div class="notice">Your prerequisite check is clear. Select the documents you need.</div>`}<form id="request-form"><fieldset class="document-options"><legend>Available documents</legend>${options.documents.map(doc => `<div class="document-option"><input type="checkbox" name="documentIds" value="${esc(doc.id)}" data-fee="${doc.fee}"><span><strong>${esc(doc.name)}</strong><small>${esc(doc.prerequisite)}</small><em>${money(doc.fee)} per paper</em></span><label class="quantity-control"><span>Paper count (max 10)</span><input type="number" name="quantity-${esc(doc.id)}" min="1" max="10" value="1" disabled></label></div>`).join("")}</fieldset><div class="paper-count"><span>Total papers (maximum 10 per request)</span><strong id="selected-paper-count">0 / 10</strong></div><div class="request-total"><span>Request total</span><strong id="request-total">${money(0)}</strong></div><div class="form-grid"><label class="form-field"><span>Official Receipt (OR) number</span><input name="orNumber" required placeholder="Enter the payment receipt reference"></label><label class="form-field"><span>Payment screenshot</span><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><small>PNG, JPG, or WebP · up to 2 MB</small></label></div>${undertakingFields(options)}<p class="form-error" id="request-error" role="alert"></p><button class="button-small" type="submit">Submit request for payment review &nbsp; →</button></form></section></div><div><section class="panel profile-panel"><div class="panel-heading"><h2>Student profile</h2><span class="badge">${esc(profile.enrollment_status.toUpperCase())}</span></div><div class="profile-row"><span class="profile-avatar">${esc(profile.name.split(" ").map((part) => part[0]).slice(0, 2).join(""))}</span><div><strong>${esc(profile.name)}</strong><p>${esc(profile.program)}</p></div></div><div class="detail-grid"><div><div class="detail-label">STUDENT ID</div><div class="detail-value">${esc(profile.student_id)}</div></div><div><div class="detail-label">UNITS</div><div class="detail-value">${profile.units}</div></div></div></section><section class="panel" id="student-payment"><div class="panel-heading"><h2>Pay by QR</h2><span class="badge pending">INSTA PAY</span></div><p class="panel-copy">Scan the school payment QR with your banking app. Confirm the recipient before sending, then attach your receipt and OR number to a document request.</p><figure class="payment-qr"><img src="/assets/payment-qr.jpg" alt="School InstaPay payment QR code"><figcaption>Transfer fees may apply. Confirm the displayed recipient before paying.</figcaption></figure><p class="small-muted">Keep your receipt for upload with your document request.</p></section><section class="panel"><div class="panel-heading"><h2>Payment &amp; OR review</h2><span class="badge pending">WAIT STATE</span></div><p class="panel-copy">After submission, the cashier reviews your receipt and OR reference. The registrar then checks your request and clearance before approving QR generation.</p><div class="mini-flow"><span>Upload proof</span><b>→</b><span>Cashier review</span><b>→</b><span>Registrar decision</span></div></section></div></div><section id="my-requests" class="panel requests-panel"><div class="panel-heading"><div><h2>My document requests</h2><p class="panel-subtitle">Rejection notices include what to correct. Open and download the same QR code until it is scanned or the request is claimed.</p></div><button class="subtle-button" id="refresh-requests">Refresh status</button></div><div id="request-list" class="request-list">${requestRows}</div></section>`, "request-form-panel");
     document.querySelectorAll("input[name=documentIds]").forEach((input) => input.addEventListener("change", () => {
       const quantity = input.closest(".document-option").querySelector('input[type="number"]');
       quantity.disabled = !input.checked;
@@ -96,30 +96,15 @@
     document.getElementById("refresh-requests").addEventListener("click", () => refreshStudentRequests(options));
     requests.forEach(request => attachRequestActions(request, options));
     enableAutoRefresh(() => refreshStudentRequests(options, true));
-    const undertakingDetails = document.querySelector(".notice details");
-    if (undertakingDetails) {
-      const agreementText = undertakingDetails.querySelector("p").textContent;
-      const reviewButton = document.createElement("button");
-      reviewButton.type = "button";
-      reviewButton.className = "subtle-button review-undertaking";
-      reviewButton.textContent = "Review and sign digital undertaking";
-      undertakingDetails.replaceWith(reviewButton);
-      const signatureBox = document.getElementById("undertaking-signed");
-      signatureBox.disabled = true;
-      signatureBox.nextElementSibling.textContent = "Agreement not yet signed";
-      const dialog = document.createElement("dialog");
-      dialog.className = "undertaking-dialog";
-      dialog.innerHTML = `<div class="dialog-kicker">CLEARANCE AGREEMENT</div><h2>Digital undertaking</h2><p class="dialog-copy">${esc(agreementText)}</p><label class="undertaking-check"><input id="agreement-accepted" type="checkbox"><span>I understand and accept these terms.</span></label><div class="dialog-actions"><button type="button" class="subtle-button" id="cancel-agreement">Go back</button><button type="button" class="button-small" id="accept-agreement" disabled>Sign and accept</button></div>`;
-      app.append(dialog);
-      reviewButton.addEventListener("click", () => dialog.showModal());
-      dialog.querySelector("#cancel-agreement").addEventListener("click", () => dialog.close());
-      dialog.querySelector("#agreement-accepted").addEventListener("change", (event) => { dialog.querySelector("#accept-agreement").disabled = !event.currentTarget.checked; });
-      dialog.querySelector("#accept-agreement").addEventListener("click", () => {
-        signatureBox.checked = true;
-        signatureBox.nextElementSibling.textContent = "Digital undertaking signed";
-        dialog.close();
-      });
-    }
+  }
+
+  function undertakingFields(options) {
+    return `<fieldset class="undertaking-panel"><legend>Digital undertaking</legend>
+      <p>${esc(options.undertakingText)}</p>
+      <label class="undertaking-check"><input name="undertakingSigned" type="checkbox" required>
+        <span>I have read and agree to the digital undertaking.</span>
+      </label>
+    </fieldset>`;
   }
 
   async function refreshStudentRequests(options, silent = false) {
@@ -134,10 +119,17 @@
       const openQrPanels = new Map(
         Array.from(list.querySelectorAll(".qr-request[data-open]"), (panel) => [panel.id, panel])
       );
-      list.innerHTML = requests.map(requestCard).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
+      const resubmitForms = new Map(
+        Array.from(list.querySelectorAll(".resubmit-form"), (form) => [form.dataset.resubmit, form])
+      );
+      list.innerHTML = requests.map((request) => requestCard(request, options)).join("") || `<div class="empty-state"><span>▤</span><strong>No requests yet</strong><p>Your document requests and their review progress will appear here.</p></div>`;
       for (const panel of list.querySelectorAll(".qr-request")) {
         const previous = openQrPanels.get(panel.id);
         if (previous) panel.replaceWith(previous);
+      }
+      for (const form of list.querySelectorAll(".resubmit-form")) {
+        const previous = resubmitForms.get(form.dataset.resubmit);
+        if (previous) form.replaceWith(previous);
       }
       requests.forEach(request => attachRequestActions(request, options));
       if (!silent) toast("Request statuses updated.");
@@ -180,24 +172,27 @@
     if (!requestId && Object.values(quantities).reduce((sum, quantity) => sum + quantity, 0) > 10) {
       error.textContent = "A request can include at most 10 papers total."; return;
     }
-    const undertakingField = form.querySelector('[name="undertakingSigned"]') || document.getElementById("undertaking-signed");
-    const undertakingAccepted = undertakingField?.type === "checkbox" ? undertakingField.checked : undertakingField?.value === "true";
-    if (options.undertakingRequired && !undertakingAccepted) { error.textContent = "Accept the digital undertaking to continue."; return; }
+    const undertakingAccepted = form.elements.undertakingSigned.checked;
+    if (!undertakingAccepted) {
+      error.textContent = "Accept the digital undertaking to continue.";
+      return;
+    }
     const submitButton = form.querySelector('button[type="submit"], button:not([type])');
     const originalButtonText = submitButton?.textContent;
     if (submitButton) { submitButton.disabled = true; submitButton.textContent = "Sending securely…"; }
     try {
       const proof = await imagePayload(file);
-      const body = { ...proof, orNumber: new FormData(form).get("orNumber"), undertakingSigned: Boolean(undertakingAccepted), undertakingVersion: options.undertakingVersion };
+      const body = { ...proof, orNumber: new FormData(form).get("orNumber"), undertakingSigned: undertakingAccepted, undertakingVersion: options.undertakingVersion };
       if (!requestId) { body.documentIds = selected; body.documentQuantities = quantities; }
       const path = requestId ? `/api/students/requests/${encodeURIComponent(requestId)}/resubmit` : "/api/students/requests";
       const result = await api(path, { method: "POST", body: JSON.stringify(body) });
+      form.elements.undertakingSigned.checked = false;
       toast(requestId ? "Updated receipt proof submitted." : "Request submitted for cashier review.");
       if (result?.request) {
         const list = document.getElementById("request-list");
         const existing = list?.querySelector(`[data-request-id="${CSS.escape(result.request.id)}"]`);
-        if (existing) existing.outerHTML = requestCard(result.request);
-        else list?.insertAdjacentHTML("afterbegin", requestCard(result.request));
+        if (existing) existing.outerHTML = requestCard(result.request, options);
+        else list?.insertAdjacentHTML("afterbegin", requestCard(result.request, options));
         attachRequestActions(result.request, options);
         const progressCount = document.querySelectorAll(".stats-grid .stat-value")[1];
         if (progressCount && list) progressCount.textContent = list.querySelectorAll('.status-pill:not(.status-claimed):not(.status-rejected)').length;
@@ -206,23 +201,18 @@
     finally { if (submitButton?.isConnected) { submitButton.disabled = false; submitButton.textContent = originalButtonText; } }
   }
 
-  function requestCard(request) {
+  function requestCard(request, options) {
     const rejection = request.rejectionReason ? `<div class="notice alert-notice"><strong>Correction needed · ${esc(request.rejectionStage || "review")}</strong><span>${esc(request.rejectionReason)}</span></div>` : "";
     const label = request.status === "APPROVED" && !request.qrAvailable ? "Verified at counter" : statusLabel(request.status);
     const qr = request.qrAvailable ? `<div class="qr-request" id="qr-${esc(request.id)}"><button class="button-small" data-qr="${esc(request.id)}">Open QR and backup code</button><p class="small-muted">Valid until it is scanned or the request is claimed. You can come back and download it again.</p></div>` : request.status === "APPROVED" ? `<p class="small-muted">Verified at the counter. Waiting for document handover.</p>` : "";
-    const resubmit = request.status === "REJECTED" ? `<form class="resubmit-form" data-resubmit="${esc(request.id)}"><h3>Upload corrected payment proof</h3><input name="orNumber" required placeholder="Updated OR number"><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required><label class="undertaking-check"><input type="checkbox" ${request.undertakingSigned ? "checked" : ""}><span>Confirm the digital undertaking</span></label><p class="form-error" role="alert"></p><button class="button-small outline">Resubmit proof</button></form>` : "";
+    const resubmit = request.status === "REJECTED" ? `<form class="resubmit-form" data-resubmit="${esc(request.id)}"><h3>Upload corrected payment proof</h3><input name="orNumber" required placeholder="Updated OR number"><input name="proof" type="file" accept="image/png,image/jpeg,image/webp" required>${undertakingFields(options)}<p class="form-error" role="alert"></p><button class="button-small outline">Resubmit proof</button></form>` : "";
     return `<article class="request-card" data-request-id="${esc(request.id)}"><div class="request-card-head"><div><span class="request-id">REQUEST ${esc(request.id.slice(0, 8).toUpperCase())}</span><h3>${esc(request.documents.join(", "))}</h3></div><span class="status-pill status-${esc(request.status.toLowerCase())}">${esc(label)}</span></div><div class="request-facts"><span>Submitted ${esc(new Date(request.createdAt).toLocaleString("en-PH"))}</span><span>OR ${esc(request.orNumber)}</span><span>${money(request.amount)}</span></div>${rejection}${qr}${resubmit}</article>`;
   }
 
   function attachRequestActions(request, options) {
     document.querySelector(`.qr-request:not([data-open]) [data-qr="${CSS.escape(request.id)}"]`)?.addEventListener("click", (event) => openRequestQr(request.id, event.currentTarget));
     const form = document.querySelector(`[data-resubmit="${CSS.escape(request.id)}"]`);
-    form?.addEventListener("submit", (event) => {
-      const checkbox = form.querySelector('input[type="checkbox"]');
-      const hidden = document.createElement("input"); hidden.type = "hidden"; hidden.name = "undertakingSigned"; hidden.value = String(checkbox.checked);
-      form.append(hidden);
-      submitRequest(event, options, request.id);
-    });
+    if (form) form.onsubmit = (event) => submitRequest(event, options, request.id);
   }
 
   async function openRequestQr(requestId, button) {

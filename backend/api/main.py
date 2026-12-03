@@ -89,7 +89,7 @@ if len(AES_KEY) != 32:
     raise RuntimeError("PORTAL_AES256_KEY_B64 must decode to exactly 32 bytes")
 
 AAD = b"ua-doc-secure-document-request-v1"
-UNDERTAKING_VERSION = "ua-doc-undertaking-v1"
+UNDERTAKING_VERSION = "ua-doc-undertaking-v2"
 DEMO_USERS = [
     {"role": "student", "identifier": "2024-01842", "password": "StudentDemo!2026", "name": "Maya Santos", "pin": None, "token": None},
     {"role": "student", "identifier": "2024-01843", "password": "StudentDemo!2026", "name": "Jordan Cruz", "pin": None, "token": None},
@@ -697,9 +697,9 @@ def document_options(user: dict[str, str] = Depends(require_role("student"))) ->
     return {
         "documents": list(DOCUMENTS.values()),
         "holds": student["holds"],
-        "undertakingRequired": bool(student["holds"]),
+        "undertakingRequired": True,
         "undertakingVersion": UNDERTAKING_VERSION,
-        "undertakingText": "I understand that one or more clearance requirements are still pending. I agree to resolve them and understand that this request remains subject to registrar verification before document release.",
+        "undertakingText": "I confirm that my request details and payment proof are accurate. I agree to resolve any outstanding clearance requirements and understand that the Registrar must verify my request before releasing my documents.",
     }
 
 
@@ -715,8 +715,7 @@ def create_request(body: CreateRequest, user: dict[str, str] = Depends(require_r
     if unknown:
         raise HTTPException(status_code=422, detail="One or more selected documents are not available.")
     document_quantities = validated_quantities(document_ids, body.documentQuantities)
-    student = get_student(user["identifier"])
-    if student["holds"] and (not body.undertakingSigned or body.undertakingVersion != UNDERTAKING_VERSION):
+    if not body.undertakingSigned or body.undertakingVersion != UNDERTAKING_VERSION:
         raise HTTPException(status_code=422, detail="Review and accept the digital undertaking before submitting.")
     if not body.orNumber.strip():
         raise HTTPException(status_code=422, detail="Enter the payment Official Receipt number.")
@@ -732,8 +731,7 @@ def resubmit_request(request_id: str, body: ResubmitRequest, user: dict[str, str
         row = connection.execute("SELECT * FROM document_requests WHERE id=? AND student_id=?", (request_id, user["identifier"])).fetchone()
     if not row or row["status"] != "REJECTED":
         raise HTTPException(status_code=409, detail="Only a rejected request can be resubmitted.")
-    student = get_student(user["identifier"])
-    if student["holds"] and (not body.undertakingSigned or body.undertakingVersion != UNDERTAKING_VERSION):
+    if not body.undertakingSigned or body.undertakingVersion != UNDERTAKING_VERSION:
         raise HTTPException(status_code=422, detail="Review and accept the digital undertaking before resubmitting.")
     filename, proof_path, proof_data = decode_proof(body.proofFilename, body.proofMime, body.proofBase64)
     previous = Path(row["proof_path"])

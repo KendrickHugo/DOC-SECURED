@@ -266,3 +266,14 @@ body{font-size:16px;-webkit-font-smoothing:auto}
   cursor: pointer;
 }
 .auth-password-toggle:hover { background: #dbe6f7; }
+
+.undertaking-panel {
+  min-width: 0;
+  margin: 14px 0;
+  padding: 10px 14px 13px;
+  border: 1px solid #cbd8ec;
+  border-radius: 8px;
+  background: #f6f9ff;
+}
+.undertaking-panel legend { padding-inline: 5px; font-size: 13px; font-weight: 700; color: var(--ua-blue); }
+.undertaking-panel p { margin: 0; font-size: 12px; line-height: 1.55; }
